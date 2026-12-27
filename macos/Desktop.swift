@@ -93,7 +93,28 @@ func observeWindow(_ options: [String: String], record: SessionRecord,
     }
     result["observation_id"] = item.id
     if agentView {
-        let view = llmView(result, window: window, elements: elements, limit: limit, find: options["find"])
+        var view = llmView(result, window: window, elements: elements, limit: limit, find: options["find"])
+        let empty = view["buttons"] == nil && view["text"] == nil
+        let next: String
+        if empty, view["controls"] != nil,
+           options["find"] == nil || view["matches"] as? Int == 1 {
+            next = "report"
+            if view["truncated"] as? Bool != true {
+                view.removeValue(forKey: "review_image")
+            }
+        } else if view["truncated"] as? Bool == true {
+            next = "find"
+        } else if view["review_image"] as? Bool == true {
+            next = options["fast"] == "true" && (!empty || options["find"] != nil) ? "controls" : "image"
+        } else {
+            next = empty ? "controls" : "report"
+        }
+        view["next"] = next
+        if next != "image", options["include-image"] != "true", options["save-screenshot"] == nil,
+           var meta = view["screenshot"] as? [String: Any] {
+            meta.removeValue(forKey: "path")
+            view["screenshot"] = meta
+        }
         if options["delta"] == "true" {
             return ["state": try deltaView(view, window: window, folder: folder, options: options)]
         }

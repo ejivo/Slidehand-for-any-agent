@@ -6,7 +6,7 @@
 
 从 Agent Computer Use 切换时，先结束旧会话并停用旧插件，再按下文导入 Slidehand。插件、技能和默认 MCP 服务名均为 `slidehand`。手动配置可保留原服务别名，更新程序路径即可。`bin/acu-mac` 和四个 `acu_*` 工具名保持不变。
 
-0.4.1 macOS 原生源码版。通过 AppKit、Core Graphics、Accessibility 和 Vision 实现桌面会话、蓝色覆盖层、截图和本地 OCR、鼠标键盘、辅助功能控件以及批处理。支持 MCP 标准输入输出和 CLI。
+0.4.2 macOS 原生源码版。通过 AppKit、Core Graphics、Accessibility 和 Vision 实现桌面会话、蓝色覆盖层、截图和本地 OCR、鼠标键盘、辅助功能控件以及批处理。支持 MCP 标准输入输出和 CLI。
 
 ## Agent 接入
 
@@ -76,7 +76,7 @@ Agent 使用已安装插件中的绝对路径调用 `bin/acu-mac`。
 - `buttons`、`text` 每行是 `[文字, 中心X, 中心Y]`，`dialogs` 是 `[标题, 左, 上, 宽, 高]`。坐标原点为窗口截图左上角，单位见 `coordinates`。
 - `controls` 每行是 `[原始编号, 类型, 名称, 状态, 值]`，末尾空字段省略。焦点控件优先。把原始编号传给 `--element`。
 - `matches` 是在本次可用的按钮、文字和控件中匹配的行数，同一目标可能来自多个来源。先匹配再限制显示数量，最多展示 16 个按钮、8 行文字和 24 个控件。对话框作为上下文保留。
-- 遇到 `review_image`、`truncated`、重名或目标缺失，先看 `screenshot.path` 或完整快照。操作时传入最新的 `--observation-id`。
+- 精简报告优先读文字。按 `next` 提示选择 `report`（读行）、`find`（缩小查询）、`controls`（核对控件）或 `image`（查看原图）。报告可能省略图片路径，视觉任务可直接传 `include_image: true` 或 `--include-image`。仅使用最新观察，出现歧义或 `review_image` 时先核实目标再操作。
 
 ## 鼠标、键盘与控件
 

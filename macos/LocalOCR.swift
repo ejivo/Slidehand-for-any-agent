@@ -112,11 +112,11 @@ func localOCR(image: CGImage, digest: String?, cacheFile: URL,
        let saved = try? JSONDecoder().decode(OCRCache.self, from: bytes), saved.digest == digest {
         cache = saved
     }
-    let query = find?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let query = find.map(normalizedLabel)
     let exact = expected.map(normalizedLabel)
     func matches(_ rows: [OCRRow]) -> [OCRRow] {
         if let exact { return rows.filter { normalizedLabel($0.text) == exact } }
-        if let query { return rows.filter { $0.text.lowercased().contains(query) } }
+        if let query { return rows.filter { normalizedLabel($0.text).contains(query) } }
         return rows
     }
 
@@ -138,12 +138,13 @@ func localOCR(image: CGImage, digest: String?, cacheFile: URL,
     }
     var scan = OCRScan(mode: cache.fast == nil ? nil : "fast", allRows: cache.fast ?? [],
                        rows: matches(cache.fast ?? []))
-    if scan.rows.isEmpty && (query != nil || exact != nil) {
+    let sparse = query == nil && exact == nil && scan.rows.count <= 1
+    if sparse || scan.rows.isEmpty {
         if cache.accurate == nil {
             cache.accurate = try? recognize(image, accurate: true)
             changed = changed || cache.accurate != nil
         }
-        if let accurate = cache.accurate {
+        if let accurate = cache.accurate, !sparse || accurate.count > scan.rows.count {
             scan = OCRScan(mode: "accurate", allRows: accurate, rows: matches(accurate))
         }
     }

@@ -111,10 +111,15 @@ try {
     if (!$first.state.matches) { throw 'The fixture label was not recognized.' }
     Move-Item -LiteralPath "$sessionDir\window-$window.png" -Destination "$base\prior.png"
     Move-Item -LiteralPath "$sessionDir\window-$window.json" -Destination "$base\prior.json"
-    $frame = Invoke-AcuTestCli snapshot --window $window --fast --find Verify
-    if (!$frame.state.matches -or !(Test-Path -LiteralPath "$sessionDir\window-$window.png") -or !(Test-Path -LiteralPath "$sessionDir\window-$window.json")) {
+    $report = Invoke-AcuTestCli snapshot --window $window --fast --find Verify
+    if (!$report.state.matches -or !(Test-Path -LiteralPath "$sessionDir\window-$window.json")) {
         throw 'Cache rebuild failed.'
     }
+    if ($report.state.next -ne 'image' -and ($report.state.screenshot.path -or (Test-Path -LiteralPath "$sessionDir\window-$window.png"))) {
+        throw 'A report wrote a PNG without an image request.'
+    }
+    $frame = Invoke-AcuTestCli snapshot --window $window --fast --find Verify --include-image
+    if (!(Test-Path -LiteralPath $frame.state.screenshot.path)) { throw 'Image request did not write the PNG.' }
 
     $x = [int]($button.rect[0] + $button.rect[2] / 2 - $frame.state.screenshot.origin_x)
     $y = [int]($button.rect[1] + $button.rect[3] / 2 - $frame.state.screenshot.origin_y)
@@ -142,7 +147,7 @@ try {
         Invoke-AcuTestCli type --window $window --text ([string]$iteration) --no-refresh | Out-Null
         Start-Sleep -Milliseconds 25
         $started = [Diagnostics.Stopwatch]::StartNew()
-        $shot=Invoke-AcuTestCli snapshot --window $window --fast --delta --local-ocr
+        $shot=Invoke-AcuTestCli snapshot --window $window --fast --delta --local-ocr --include-image
         if ($shot.state.partial) {$partials++}
         $started.Elapsed.TotalMilliseconds
         $image = [Drawing.Bitmap]::new([string]$shot.state.screenshot.path)

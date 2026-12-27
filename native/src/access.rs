@@ -136,11 +136,20 @@ pub fn tree(id: usize, a: &Args, cfg: &V) -> R<V> {
             }
         }
     }
+    let truncated = nodes.len() >= max;
+    let query = a.get("find").map(vision::control_label);
     for (i, (e, mut path)) in nodes.into_iter().enumerate() {
         if raw && path.first() != Some(&-1) {
             path.insert(0, -2);
         }
         unsafe {
+            let name = e.CurrentName().unwrap_or_default().to_string();
+            if query
+                .as_ref()
+                .is_some_and(|query| !vision::control_label(&name).contains(query))
+            {
+                continue;
+            }
             let Ok(r) = e.CurrentBoundingRectangle() else {
                 continue;
             };
@@ -163,7 +172,7 @@ pub fn tree(id: usize, a: &Args, cfg: &V) -> R<V> {
                 50033 => "Pane",
                 _ => "Control",
             };
-            let mut item = json!({"index":i,"path":path,"runtime_id":identity(&e).ok(),"name":e.CurrentName().unwrap_or_default().to_string(),"control_type":role,"is_password":password,"rect":[r.left,r.top,r.right-r.left,r.bottom-r.top],"enabled":e.CurrentIsEnabled().unwrap_or_default().as_bool(),"focused":e.CurrentHasKeyboardFocus().unwrap_or_default().as_bool(),"offscreen":e.CurrentIsOffscreen().unwrap_or_default().as_bool()});
+            let mut item = json!({"index":i,"path":path,"runtime_id":identity(&e).ok(),"name":name,"control_type":role,"is_password":password,"rect":[r.left,r.top,r.right-r.left,r.bottom-r.top],"enabled":e.CurrentIsEnabled().unwrap_or_default().as_bool(),"focused":e.CurrentHasKeyboardFocus().unwrap_or_default().as_bool(),"offscreen":e.CurrentIsOffscreen().unwrap_or_default().as_bool()});
             if !password {
                 if let Ok(p) =
                     e.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
@@ -180,7 +189,7 @@ pub fn tree(id: usize, a: &Args, cfg: &V) -> R<V> {
             items.push(item)
         }
     }
-    Ok(json!({"available":true,"truncated":items.len()>=max,"elements":items}))
+    Ok(json!({"available":true,"truncated":truncated,"elements":items}))
 }
 fn resolve(id: usize, a: &Args, obs: &V) -> R<Element> {
     let idx = a.number("element")?;

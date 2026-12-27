@@ -20,9 +20,9 @@ private let tools: [Object] = {
         tool("acu_session", "Start or stop an authorized desktop task, or check status.",
              ["action": action], required: ["action"]),
         tool("acu_windows", "List visible windows in the active session.", [:]),
-        tool("acu_snapshot", "Observe a window with Vision OCR. Coordinates are window-local points.",
+        tool("acu_snapshot", "Read Vision OCR rows first. Use find for labels, controls for Accessibility and delta for changes. Request include_image for visual or unresolved targets. Coordinates are window-local points.",
              ["window": window, "activate": flag, "controls": flag, "find": text,
-              "delta": flag, "base_id": text, "local_ocr": flag]),
+              "delta": flag, "base_id": text, "local_ocr": flag, "include_image": flag]),
         tool("acu_batch", "Execute 1 to 24 CLI argument arrays. Use strings for every argument. Stops on error.",
              ["steps": steps], required: ["steps"])
     ]
@@ -42,7 +42,7 @@ private func snapshotArguments(_ values: Object) throws -> [String: String] {
         case "find", "base_id":
             guard let text = value as? String, !text.isEmpty else { throw invalidArgs }
             result[name] = text
-        case "activate", "controls", "delta", "local_ocr":
+        case "activate", "controls", "delta", "local_ocr", "include_image":
             guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
                 throw invalidArgs
             }

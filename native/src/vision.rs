@@ -31,6 +31,7 @@ fn winrt(img: &RgbaImage) -> R<Vec<Label>> {
         source = &reduced;
     }
     let scale = img.width() as f32 / source.width() as f32;
+    let scale_y = img.height() as f32 / source.height() as f32;
     let gray: Vec<u8> = source
         .chunks_exact(4)
         .map(|p| ((p[0] as u32 * 77 + p[1] as u32 * 150 + p[2] as u32 * 29) >> 8) as u8)
@@ -52,8 +53,8 @@ fn winrt(img: &RgbaImage) -> R<Vec<Label>> {
             let t = word.Text()?.to_string();
             let r = word.BoundingRect()?;
             let x = (r.X * scale) as i32;
-            let y = (r.Y * scale) as i32;
-            if !words.is_empty() && x - b[2] > (r.Height * scale * 1.3).max(16.) as i32 {
+            let y = (r.Y * scale_y) as i32;
+            if !words.is_empty() && x - b[2] > (r.Height * scale_y * 1.3).max(16.) as i32 {
                 out.push((std::mem::take(&mut words), b))
             }
             if words.is_empty() {
@@ -66,7 +67,7 @@ fn winrt(img: &RgbaImage) -> R<Vec<Label>> {
             words.push_str(&t);
             b[1] = b[1].min(y);
             b[2] = b[2].max(((r.X + r.Width) * scale).ceil() as i32);
-            b[3] = b[3].max(((r.Y + r.Height) * scale).ceil() as i32);
+            b[3] = b[3].max(((r.Y + r.Height) * scale_y).ceil() as i32);
         }
         if !words.is_empty() {
             out.push((words, b))
@@ -383,8 +384,203 @@ impl App {
         Ok(())
     }
 }
+// Isolated labels on a flat background benefit from a consistent glyph height.
+fn label_strip(img: &RgbaImage) -> Option<Vec<Label>> {
+    let (w, h) = img.dimensions();
+    if w < 24 || h < 8 || w > 1600 || h > 900 {
+        return None;
+    }
+    let gray = image::imageops::grayscale(img);
+    let bg = gray[(0, 0)][0];
+    let (mut left, mut top, mut right, mut bottom) = (w, h, 0, 0);
+    let mut peak = 0;
+    for (x, y, p) in gray.enumerate_pixels() {
+        let diff = p[0].abs_diff(bg);
+        if diff < 5 {
+            continue;
+        }
+        peak = peak.max(diff);
+        left = left.min(x);
+        right = right.max(x + 1);
+        top = top.min(y);
+        bottom = bottom.max(y + 1);
+        if bottom - top > 36 {
+            return None;
+        }
+    }
+    if peak < 16 || right <= left || bottom <= top + 4 || right - left < bottom - top {
+        return None;
+    }
+    let scale = (44 / (bottom - top)).clamp(1, 5).min(2400 / (right - left));
+    let pad = 20;
+    let crop = image::imageops::crop_imm(&gray, left, top, right - left, bottom - top);
+    let mut strip = image::imageops::resize(
+        &*crop,
+        (right - left) * scale,
+        (bottom - top) * scale,
+        image::imageops::FilterType::CatmullRom,
+    );
+    for p in strip.iter_mut() {
+        *p = 255 - (p.abs_diff(bg).min(peak) as u16 * 255 / peak as u16) as u8;
+    }
+    let mut canvas = image::GrayImage::from_pixel(
+        strip.width() + 2 * pad,
+        strip.height() + 2 * pad,
+        image::Luma([255]),
+    );
+    image::imageops::replace(&mut canvas, &strip, pad.into(), pad.into());
+    let rows = winrt(&image::DynamicImage::ImageLuma8(canvas).into_rgba8()).ok()?;
+    if rows.is_empty() {
+        return None;
+    }
+    let n = scale as i32;
+    let map = |p: i32, offset: u32, max: u32| {
+        ((p - pad as i32).div_euclid(n) + offset as i32).clamp(0, max as i32)
+    };
+    let mut result = vec![];
+    for (t, [x, y, r, b]) in rows {
+        let rect = [
+            map(x, left, w),
+            map(y, top, h),
+            map(r + n - 1, left, w),
+            map(b + n - 1, top, h),
+        ];
+        if rect[0] >= rect[2] || rect[1] >= rect[3] {
+            return None;
+        }
+        result.push((t, rect));
+    }
+    Some(result)
+}
+
+// Retry only sparse scenes. Map the enlarged boxes back before merging evidence.
+fn recover_small_text(img: &RgbaImage, rows: &mut Vec<Label>) {
+    let (w, h) = img.dimensions();
+    if rows.len() > 2
+        || w > 1300
+        || h > 1300
+        || w * h > 1_100_000
+        || rows
+            .iter()
+            .any(|(_, b)| b[3] - b[1] >= 16 && b[3] > h as i32 / 5)
+    {
+        return;
+    }
+    let mut gray = image::imageops::grayscale(img);
+    let (lo, hi) = gray
+        .iter()
+        .fold((255u8, 0u8), |(lo, hi), &p| (lo.min(p), hi.max(p)));
+    if hi - lo < 8 {
+        return;
+    }
+    let dark = gray.iter().map(|&p| p as u64).sum::<u64>() * 2
+        < (hi as u64 + lo as u64) * w as u64 * h as u64;
+    for p in gray.iter_mut() {
+        let value = if dark { hi - *p } else { *p - lo };
+        *p = (value as u16 * 255 / (hi - lo) as u16) as u8;
+    }
+    let scale = (2600 / w.max(h)).min(3);
+    let large = image::imageops::resize(
+        &gray,
+        w * scale,
+        h * scale,
+        image::imageops::FilterType::CatmullRom,
+    );
+    let large = image::DynamicImage::ImageLuma8(large).into_rgba8();
+    if let Ok(extra) = winrt(&large) {
+        let n = scale as i32;
+        for (text, [l, t, r, b]) in extra {
+            let rect = [l / n, t / n, (r + n - 1) / n, (b + n - 1) / n];
+            if text.chars().any(char::is_alphanumeric)
+                && !rows.iter().any(|(_, other)| overlap(rect, *other) > 0)
+            {
+                rows.push((text, rect));
+            }
+        }
+        rows.sort_by_key(|(_, b)| (b[1], b[0]));
+    }
+}
+fn review_button_crops(img: &RgbaImage, jobs: &[(usize, [i32; 4])], buttons: &mut [V]) {
+    const GAP: u32 = 16;
+    let limit = OcrEngine::MaxImageDimension().unwrap_or(2600).min(2600);
+    let mut pending = jobs;
+    while !pending.is_empty() {
+        let mut height = GAP;
+        let mut width = 0;
+        let count = pending
+            .iter()
+            .take_while(|(_, [x, y, r, b])| {
+                let tile_width = 2 * (r - x) as u32;
+                let tile_height = 2 * (b - y) as u32;
+                if tile_width + 2 * GAP > limit || height + tile_height + GAP > limit {
+                    return false;
+                }
+                width = width.max(tile_width);
+                height += tile_height + GAP;
+                true
+            })
+            .count();
+        let (group, rest) = pending.split_at(count.max(1));
+        pending = rest;
+        let enlarge = |[x, y, r, b]: [i32; 4]| {
+            let crop =
+                image::imageops::crop_imm(img, x as u32, y as u32, (r - x) as u32, (b - y) as u32);
+            image::imageops::resize(
+                &*crop,
+                2 * (r - x) as u32,
+                2 * (b - y) as u32,
+                image::imageops::FilterType::Triangle,
+            )
+        };
+        let matches_label = |candidate: &V, text: &str| {
+            normalized(text) == normalized(candidate["text"].as_str().unwrap_or(""))
+        };
+        let review_single = |candidate: &mut V, rect| {
+            if let Ok(rows) = winrt(&enlarge(rect)) {
+                if let [(text, _)] = rows.as_slice() {
+                    if !matches_label(candidate, text) {
+                        candidate["alternative"] = json!(text);
+                        candidate["source"] = json!("conflict");
+                    }
+                }
+            }
+        };
+        if let [(index, rect)] = group {
+            review_single(&mut buttons[*index], *rect);
+            continue;
+        }
+        let mut sheet = RgbaImage::from_pixel(width + 2 * GAP, height, image::Rgba([255; 4]));
+        let mut tiles = Vec::with_capacity(group.len());
+        let mut top = GAP;
+        for &(_, rect) in group {
+            let tile = enlarge(rect);
+            tiles.push([
+                GAP as i32,
+                top as i32,
+                (GAP + tile.width()) as i32,
+                (top + tile.height()) as i32,
+            ]);
+            image::imageops::replace(&mut sheet, &tile, GAP.into(), top.into());
+            top += tile.height() + GAP;
+        }
+        let rows = winrt(&sheet).unwrap_or_default();
+        for (&(index, rect), [left, top, right, bottom]) in group.iter().zip(tiles) {
+            let mut tile_rows = rows
+                .iter()
+                .filter(|(_, [l, t, r, b])| *l >= left && *t >= top && *r <= right && *b <= bottom);
+            let agrees = tile_rows.next().is_some_and(|(text, _)| {
+                matches_label(&buttons[index], text) && tile_rows.next().is_none()
+            });
+            if !agrees {
+                review_single(&mut buttons[index], rect);
+            }
+        }
+    }
+}
+
 fn analyze(app: &App, img: &RgbaImage, compare: bool, local: Option<usize>) -> V {
     let mut partial = false;
+    let mut strip_used = false;
     let (cpu, gpu, panels) = std::thread::scope(|s| {
         let p = s.spawn(|| panels(img));
         let (cpu, gpu) = if compare && app.cfg["gpu_ocr"] == "on" {
@@ -403,7 +599,13 @@ fn analyze(app: &App, img: &RgbaImage, compare: bool, local: Option<usize>) -> V
         } else {
             let cpu = match local {
                 Some(id) => incremental(id, img, &mut partial),
-                None => winrt(img),
+                None => match label_strip(img) {
+                    Some(rows) => {
+                        strip_used = true;
+                        Ok(rows)
+                    }
+                    None => winrt(img),
+                },
             };
             (cpu.ok(), None)
         };
@@ -416,33 +618,8 @@ fn analyze(app: &App, img: &RgbaImage, compare: bool, local: Option<usize>) -> V
         _ => return json!({"ocr":"unavailable","buttons":[],"text":[],"review_image":true}),
     };
     let mut cpu = cpu.unwrap_or_default();
-    if !partial
-        && cpu.len() <= 2
-        && img.width() <= 1200
-        && img.height() <= 800
-        && cpu.iter().all(|(_, r)| r[3] < img.height() as i32 / 5)
-    {
-        let offset = img.height() / 6;
-        let body = image::imageops::crop_imm(img, 0, offset, img.width(), img.height() - offset);
-        let enlarged = image::imageops::resize(
-            &*body,
-            img.width() * 2,
-            (img.height() - offset) * 2,
-            image::imageops::FilterType::Triangle,
-        );
-        if let Ok(extra) = winrt(&enlarged) {
-            for (text, [l, t, r, b]) in extra {
-                let rect = [
-                    l / 2,
-                    t / 2 + offset as i32,
-                    (r + 1) / 2,
-                    (b + 1) / 2 + offset as i32,
-                ];
-                if !cpu.iter().any(|(_, other)| overlap(rect, *other) > 0) {
-                    cpu.push((text, rect))
-                }
-            }
-        }
+    if !partial && !strip_used {
+        recover_small_text(img, &mut cpu);
     }
     let (mut rows, mut evidence) = combine(cpu, gpu.unwrap_or_default());
     let (mut buttons, mut text, mut dialogs) = (vec![], vec![], vec![]);
@@ -508,6 +685,7 @@ fn analyze(app: &App, img: &RgbaImage, compare: bool, local: Option<usize>) -> V
             }
         }
     }
+    let mut review_jobs = Vec::new();
     for (i, (t, b)) in rows.iter().enumerate() {
         let annotated = |r| {
             let mut value = item(t, r);
@@ -547,34 +725,17 @@ fn analyze(app: &App, img: &RgbaImage, compare: bool, local: Option<usize>) -> V
             let mut candidate = annotated(rect);
             if strong.is_none() {
                 candidate["low_contrast"] = json!(true);
-                let [x, y, r, d] = rect;
-                let crop = image::imageops::crop_imm(
-                    img,
-                    x as u32,
-                    y as u32,
-                    (r - x) as u32,
-                    (d - y) as u32,
-                )
-                .to_image();
-                let enlarged = image::imageops::resize(
-                    &crop,
-                    crop.width() * 2,
-                    crop.height() * 2,
-                    image::imageops::FilterType::Triangle,
-                );
-                if let Ok(rows) = winrt(&enlarged) {
-                    if rows.len() == 1 && normalized(&rows[0].0) != normalized(t) {
-                        candidate["alternative"] = json!(rows[0].0);
-                        candidate["source"] = json!("conflict");
-                    }
-                }
+                review_jobs.push((buttons.len(), rect));
             }
             buttons.push(candidate)
         } else {
             text.push(annotated(*b))
         }
     }
-    let review = buttons.is_empty()
+    if !review_jobs.is_empty() {
+        review_button_crops(img, &review_jobs, &mut buttons);
+    }
+    let review = (buttons.is_empty() && text.is_empty())
         || partial
         || buttons.iter().any(|b| b["low_contrast"] == true)
         || evidence.iter().any(|e| e["source"] == "conflict")
@@ -602,11 +763,143 @@ pub fn offline(app: &App, a: &Args) -> R<V> {
         );
         times.push(t.elapsed().as_millis() as u64)
     }
+    if a.has("llm") {
+        let state = view(
+            json!({"vision":v,"screenshot":{"path":a.req("file")?,
+            "width":image.width(),"height":image.height()}}),
+            a,
+        );
+        return Ok(json!({"state":state,"elapsed_ms":times}));
+    }
     Ok(json!({"vision":v,"elapsed_ms":times}))
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn report_keeps_dimensions_and_visual_opt_in() {
+        let s = json!({"vision":{"ocr":"ok","text":[{"text":"Ready","center":[20,30]}]},
+                       "screenshot":{"path":"frame.png","width":100,"height":80}});
+        let mut a = Args::default();
+        a.v.insert("llm".into(), "true".into());
+        let r = view(s.clone(), &a);
+        assert_eq!(r["next"], "report");
+        assert_eq!(r["screenshot"]["width"], 100);
+        assert!(r["screenshot"]["path"].is_null());
+        a.v.insert("include-image".into(), "true".into());
+        assert_eq!(view(s.clone(), &a)["screenshot"]["path"], "frame.png");
+        assert_eq!(view(s, &Args::default())["screenshot"]["path"], "frame.png");
+    }
+    #[test]
+    fn report_respects_uncertainty() {
+        let mut a = Args::default();
+        a.v.insert("llm".into(), "true".into());
+        let row = json!({"text":"Open","center":[20,30]});
+        let empty = view(
+            json!({"vision":{"ocr":"unavailable","review_image":true}}),
+            &a,
+        );
+        assert_eq!(empty["next"], "image");
+        let dense = view(json!({"vision":{"text":vec![row.clone();9]}}), &a);
+        assert_eq!(dense["next"], "find");
+        a.v.insert("find".into(), "Open".into());
+        a.v.insert("fast".into(), "true".into());
+        let dup = view(json!({"vision":{"buttons":[row,row]}}), &a);
+        assert_eq!(dup["next"], "controls");
+        let conflict = view(
+            json!({"vision":{"buttons":[{"text":"Open","source":"conflict"}]}}),
+            &a,
+        );
+        assert_eq!(conflict["next"], "image");
+        assert_eq!(conflict["review_image"], true);
+    }
+    #[test]
+    fn report_uses_controls_already_returned_when_ocr_has_no_rows() {
+        let s = json!({
+            "vision":{"ocr":"unavailable","review_image":true},
+            "uia":{"elements":[{"index":1,"name":"Save","control_type":"Button"}]},
+            "screenshot":{"path":"frame.png","width":100,"height":80}
+        });
+        let mut a = Args::default();
+        a.v.insert("llm".into(), "true".into());
+        let report = view(s.clone(), &a);
+        assert_eq!(report["next"], "report");
+        assert!(report["review_image"].is_null());
+        a.v.insert("find".into(), "Save".into());
+        assert_eq!(view(s.clone(), &a)["next"], "report");
+        a.v.insert("find".into(), "Cancel".into());
+        assert_eq!(view(s, &a)["next"], "image");
+    }
+    #[test]
+    fn label_search_pairs_only_the_same_enabled_control() {
+        let button = json!({"text":"Save changes","center":[70,20],"low_contrast":true});
+        let control = json!({"index":2,"name":"Save  changes","runtime_id":[1,2],
+            "control_type":"Button","enabled":true,"offscreen":false,"is_password":false,
+            "rect":[-270,100,80,40]});
+        let state = |buttons: Vec<V>, controls: Vec<V>| {
+            json!({
+                "vision":{"ocr":"ok","buttons":buttons,"review_image":true},
+                "uia":{"elements":controls},
+                "screenshot":{"origin_x":-300,"origin_y":100,"path":"frame.png"}
+            })
+        };
+        let mut a = Args::default();
+        a.v.insert("find".into(), "SAVE changes".into());
+        let single = state(vec![button.clone()], vec![control.clone()]);
+        let result = view(single.clone(), &a);
+        assert_eq!(result["matches"], 1);
+        assert_eq!(result["matched_control"], 2);
+        assert_eq!(result["controls"], json!([[2, "Button", "Save  changes"]]));
+        assert!(result["buttons"].is_null());
+        assert!(result["text"].is_null());
+        assert!(result["evidence"].is_null());
+        assert_eq!(result["next"], "report");
+        assert!(result["review_image"].is_null());
+        assert!(result["screenshot"]["path"].is_null());
+
+        let mut truncated = single.clone();
+        truncated["uia"]["truncated"] = json!(true);
+        assert!(view(truncated, &a)["matched_control"].is_null());
+
+        let mut duplicate = control.clone();
+        duplicate["index"] = json!(3);
+        let overlap = view(
+            state(
+                vec![button.clone()],
+                vec![control.clone(), duplicate.clone()],
+            ),
+            &a,
+        );
+        assert_eq!(overlap["matches"], 3);
+        assert!(overlap["matched_control"].is_null());
+        duplicate["rect"][0] = json!(-130);
+        let mut other_button = button.clone();
+        other_button["center"][0] = json!(200);
+        let separated = view(
+            state(vec![button, other_button], vec![control, duplicate]),
+            &a,
+        );
+        assert_eq!(separated["matches"], 2);
+        assert_eq!(separated["buttons"].as_array().unwrap().len(), 2);
+        assert_eq!(separated["review_image"], true);
+        assert!(separated["matched_control"].is_null());
+
+        for (key, value) in [
+            ("enabled", json!(false)),
+            ("offscreen", json!(true)),
+            ("is_password", json!(true)),
+        ] {
+            let mut state = single.clone();
+            state["uia"]["elements"][0][key] = value;
+            assert!(view(state, &a)["matched_control"].is_null());
+        }
+        let mut conflict = single;
+        conflict["vision"]["buttons"][0]["alternative"] = json!("Sate changes");
+        let result = view(conflict, &a);
+        assert!(result["matched_control"].is_null());
+        assert_eq!(result["buttons"][0][0], "Save changes");
+        assert_eq!(result["review_image"], true);
+    }
     #[test]
     fn local_strip_replaces_only_changed_rows() {
         unsafe {
@@ -639,6 +932,22 @@ mod tests {
         assert!(strip(&old, &new).is_none());
         close();
         unsafe { windows::Win32::System::WinRT::RoUninitialize() };
+    }
+    #[test]
+    fn cached_ocr_requires_a_complete_frame_from_the_requested_engines() {
+        let mut cache = json!({"digest":42,"compare":false,"gpu_on":false,
+            "vision":{"ocr":"ok","ocr_backend":"winrt"}});
+        assert!(cached_ocr_matches(&cache, 42, false, false));
+        assert!(!cached_ocr_matches(&cache, 43, false, false));
+        assert!(!cached_ocr_matches(&cache, 42, true, true));
+        cache["vision"]["partial"] = json!(true);
+        assert!(!cached_ocr_matches(&cache, 42, false, false));
+        cache["vision"]["partial"] = json!(false);
+        cache["compare"] = json!(true);
+        cache["gpu_on"] = json!(true);
+        assert!(!cached_ocr_matches(&cache, 42, true, true));
+        cache["vision"]["ocr_backend"] = json!("winrt+directml");
+        assert!(cached_ocr_matches(&cache, 42, true, true));
     }
     #[test]
     fn low_contrast_edges() {
@@ -719,9 +1028,111 @@ mod tests {
         assert_eq!(result["review_image"], true)
     }
 }
+fn matching_controls<'a>(ocr_rows: &[&'a V], controls: &[&V], screenshot: &V) -> Vec<(&'a V, i64)> {
+    let Some(origin_x) = screenshot["origin_x"].as_i64() else {
+        return Vec::new();
+    };
+    let Some(origin_y) = screenshot["origin_y"].as_i64() else {
+        return Vec::new();
+    };
+    let mut by_name: HashMap<String, Vec<(i64, [i64; 4])>> = HashMap::new();
+    for control in controls {
+        if control["enabled"] != true
+            || control["offscreen"] != false
+            || control["is_password"] != false
+            || control["runtime_id"].is_null()
+            || !matches!(
+                control["control_type"].as_str(),
+                Some(
+                    "Button"
+                        | "CheckBox"
+                        | "ComboBox"
+                        | "Hyperlink"
+                        | "ListItem"
+                        | "MenuItem"
+                        | "RadioButton"
+                        | "TabItem"
+                        | "TreeItem"
+                )
+            )
+        {
+            continue;
+        }
+        let (Some(name), Some(index), Some(rect)) = (
+            control["name"].as_str(),
+            control["index"].as_i64(),
+            control["rect"].as_array(),
+        ) else {
+            continue;
+        };
+        let [left, top, width, height] = rect.as_slice() else {
+            continue;
+        };
+        let (Some(left), Some(top), Some(width), Some(height)) =
+            (left.as_i64(), top.as_i64(), width.as_i64(), height.as_i64())
+        else {
+            continue;
+        };
+        by_name
+            .entry(control_label(name))
+            .or_default()
+            .push((index, [left, top, left + width, top + height]));
+    }
+    let mut matches = HashMap::new();
+    for row in ocr_rows {
+        let Some(label) = row["text"].as_str().filter(|s| !s.trim().is_empty()) else {
+            continue;
+        };
+        let label = control_label(label);
+        let Some(x) = row["center"][0].as_i64() else {
+            continue;
+        };
+        let Some(y) = row["center"][1].as_i64() else {
+            continue;
+        };
+        let x = x + origin_x;
+        let y = y + origin_y;
+        let Some(named) = by_name.get(&label) else {
+            continue;
+        };
+        let mut candidates = named
+            .iter()
+            .filter_map(|&(index, [left, top, right, bottom])| {
+                (x >= left && x < right && y >= top && y < bottom).then_some(index)
+            })
+            .peekable();
+        let Some(first) = candidates.next() else {
+            continue;
+        };
+        let unique = candidates.peek().is_none();
+        for index in std::iter::once(first).chain(candidates) {
+            // A second candidate on either side makes the pairing ambiguous.
+            matches
+                .entry(index)
+                .and_modify(|matched| *matched = None)
+                .or_insert(unique.then_some(*row));
+        }
+    }
+    matches
+        .into_iter()
+        .filter_map(|(index, row)| row.map(|row| (row, index)))
+        .collect()
+}
+
+pub(super) fn control_label(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn compact_report(a: &Args) -> bool {
+    a.has("llm") || a.has("delta") || a.get("find").is_some()
+}
+
 fn view(mut s: V, a: &Args) -> V {
-    let query = a.get("find").unwrap_or("").trim().to_lowercase();
-    if a.has("llm") || a.has("delta") || a.get("find").is_some() {
+    let query = control_label(a.get("find").unwrap_or(""));
+    if compact_report(a) {
         let mut out = json!({"window":{"id":s["window"]["id"],"title":s["window"]["title"]},"observation_id":s["observation_id"]});
         if s["vision"]["ocr_backend"] == "winrt+directml" {
             out["compared"] = json!(true)
@@ -734,8 +1145,14 @@ fn view(mut s: V, a: &Args) -> V {
         if !v.is_null() {
             out["ocr"] = v["ocr"].clone()
         }
+        if s["uia"]["truncated"] == true {
+            out["truncated"] = json!(true);
+        }
         let mut count = 0;
         let mut conflict = false;
+        let mut low_contrast = 0;
+        let mut ocr_rows = Vec::new();
+        let mut control_rows = Vec::new();
         for (key, cap) in [("buttons", 16), ("text", 8), ("controls", 24)] {
             let controls = key == "controls";
             let items = if controls {
@@ -749,11 +1166,24 @@ fn view(mut s: V, a: &Args) -> V {
                     .as_str()
                     .unwrap_or("");
                 let alt = p["alternative"].as_str().unwrap_or("");
-                if !t.to_lowercase().contains(&query) && !alt.to_lowercase().contains(&query) {
+                if !query.is_empty()
+                    && !control_label(t).contains(&query)
+                    && !control_label(alt).contains(&query)
+                {
                     continue;
                 }
-                if p["low_contrast"] == true {
+                if p["source"] == "conflict" || !alt.is_empty() {
                     conflict = true
+                }
+                if p["low_contrast"] == true {
+                    low_contrast += 1;
+                }
+                if !query.is_empty() {
+                    if controls {
+                        control_rows.push(p);
+                    } else {
+                        ocr_rows.push(p);
+                    }
                 }
                 if !controls && !query.is_empty() && !p["source"].is_null() && rows.len() < cap {
                     let entries = out
@@ -763,7 +1193,6 @@ fn view(mut s: V, a: &Args) -> V {
                         .or_insert(json!([]));
                     let mut evidence = json!([p["source"], p["center"][0], p["center"][1]]);
                     if !alt.is_empty() {
-                        conflict = true;
                         evidence.as_array_mut().unwrap().push(json!(alt));
                     }
                     entries.as_array_mut().unwrap().push(evidence);
@@ -820,14 +1249,52 @@ fn view(mut s: V, a: &Args) -> V {
             out["partial"] = json!(true)
         }
         if !query.is_empty() {
+            let paired = matching_controls(&ocr_rows, &control_rows, &s["screenshot"]);
+            count -= paired.len();
+            for (row, _) in &paired {
+                if row["low_contrast"] == true {
+                    low_contrast -= 1;
+                }
+            }
+            if let [(_, index)] = paired.as_slice() {
+                if count == 1 && !conflict && out["truncated"] != true && v["partial"] != true {
+                    out["matched_control"] = json!(index);
+                    let fields = out.as_object_mut().unwrap();
+                    for key in ["buttons", "text", "evidence"] {
+                        fields.remove(key);
+                    }
+                }
+            }
             out["matches"] = json!(count)
         }
-        if conflict
+        conflict |= low_contrast > 0;
+        let ambiguous = conflict
+            || v["partial"] == true
             || (query.is_empty() && v["review_image"] == true)
-            || (!query.is_empty() && count != 1)
-            || out["truncated"] == true
-        {
+            || (!query.is_empty() && count != 1);
+        let has_ocr_rows = !out["text"].is_null() || !out["buttons"].is_null();
+        let usable_controls =
+            !has_ocr_rows && !out["controls"].is_null() && (query.is_empty() || count == 1);
+        if (ambiguous && !usable_controls) || out["truncated"] == true {
             out["review_image"] = json!(true)
+        }
+        out["next"] = json!(if usable_controls {
+            "report"
+        } else if conflict || count == 0 && query.is_empty() {
+            "image"
+        } else if out["truncated"] == true {
+            "find"
+        } else if ambiguous && a.has("fast") {
+            "controls"
+        } else if ambiguous {
+            "image"
+        } else {
+            "report"
+        });
+        if !a.has("include-image") && !a.has("save-screenshot") && out["next"] != "image" {
+            if let Some(meta) = out.get_mut("screenshot").and_then(V::as_object_mut) {
+                meta.remove("path");
+            }
         }
         return out;
     }
@@ -848,6 +1315,16 @@ fn view(mut s: V, a: &Args) -> V {
     }
     s
 }
+
+fn cached_ocr_matches(cache: &V, digest: u64, compare_engines: bool, gpu_on: bool) -> bool {
+    cache["digest"] == digest
+        && cache["vision"]["ocr"] == "ok"
+        && cache["vision"]["partial"] != true
+        && cache["compare"] == compare_engines
+        && cache["gpu_on"] == gpu_on
+        && (!compare_engines || cache["vision"]["ocr_backend"] == "winrt+directml")
+}
+
 impl App {
     pub fn path(&self, id: usize) -> PathBuf {
         self.dir.join(format!("observation-{id}.json"))
@@ -882,10 +1359,59 @@ impl App {
         }
         Ok(())
     }
-    pub fn scan(&self, id: usize, a: &Args) -> R<V> {
+    fn save_observation_image(
+        &self,
+        id: usize,
+        a: &Args,
+        image: &RgbaImage,
+        digest: &V,
+    ) -> R<PathBuf> {
+        let metadata = self.cached(id);
+        let path = metadata.with_extension("png");
+        let export = if let Some(dest) = a.get("save-screenshot") {
+            let target = env::current_dir()?.join(dest);
+            if !target
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+                || target.starts_with(&self.dir)
+            {
+                return err("invalid_screenshot_path");
+            }
+            Some(target)
+        } else {
+            None
+        };
+
+        let mut cached = read(&metadata)
+            .ok()
+            .filter(V::is_object)
+            .unwrap_or_else(|| json!({}));
+        if cached["png_digest"] != *digest || !path.is_file() {
+            // Invalidate the previous binding before replacing the image.
+            if !cached["png_digest"].is_null() {
+                cached["png_digest"] = V::Null;
+                write(&metadata, &cached)?;
+            }
+            self.store_capture(image, &path)?;
+            cached["png_digest"] = digest.clone();
+            let size = serde_json::to_vec(&cached)?.len() as u64;
+            if cache::trim(&self.dir, &metadata, size).is_ok() {
+                let _ = write(&metadata, &cached);
+            }
+        }
+        if let Some(target) = export {
+            fs::create_dir_all(target.parent().unwrap())?;
+            fs::copy(&path, &target)?;
+            return Ok(target);
+        }
+        Ok(path)
+    }
+
+    pub fn scan(&self, id: usize, a: &Args) -> R<(V, Option<RgbaImage>)> {
         self.require()?;
         let win = desktop::info(id)?;
         let mut s = json!({"window":win,"observation_id":now().to_string()});
+        let mut image = None;
         if !a.has("no-screenshot") {
             if desktop::fg() != id {
                 return err("activation_failed");
@@ -894,68 +1420,51 @@ impl App {
             if desktop::fg() != id || desktop::info(id)?["rect"] != win["rect"] {
                 return err("stale_observation");
             }
-            let path = self.cached(id).with_extension("png");
             let compare = a.has("compare") || a.get("find").is_some();
             let mut hash = DefaultHasher::new();
             img.as_raw().hash(&mut hash);
             img.dimensions().hash(&mut hash);
             let digest = hash.finish();
             let prev = read(&self.cached(id)).unwrap_or_default();
-            let same = prev["digest"] == digest && path.is_file();
-            if same {
-                cache::trim(&self.dir, &path, path.metadata()?.len())?;
-            }
             let ocr = !a.has("no-text") && !a.has("no-vision");
             let gpu_on = self.cfg["gpu_ocr"] == "on";
-            let reusable = prev["digest"] == digest
-                && prev["vision"]["ocr"] == "ok"
-                && prev["compare"] == compare
-                && prev["gpu_on"] == gpu_on
-                && (!compare || !gpu_on || prev["vision"]["ocr_backend"] == "winrt+directml");
-            let vision = std::thread::scope(|scope| -> R<Option<V>> {
-                let storage = (!same).then(|| scope.spawn(|| self.store_capture(&img, &path)));
-                let result = if !ocr {
-                    None
-                } else if reusable {
-                    Some(prev["vision"].clone())
-                } else {
-                    Some(analyze(
-                        self,
-                        &img,
-                        compare,
-                        (!compare && a.has("local-ocr") && self.client.is_some()).then_some(id),
-                    ))
-                };
-                if let Some(storage) = storage {
-                    storage.join().map_err(|_| "capture_failed")??;
-                }
-                Ok(result)
-            })?;
-            let mut target = path.clone();
-            if let Some(dest) = a.get("save-screenshot") {
-                target = env::current_dir()?.join(dest);
-                if !target
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("png"))
-                    || target.starts_with(&self.dir)
-                {
-                    return err("invalid_screenshot_path");
-                }
-                fs::create_dir_all(target.parent().unwrap())?;
-                fs::copy(&path, &target)?;
-            }
-            s["screenshot"] = json!({"width":img.width(),"height":img.height(),"origin_x":x,"origin_y":y,"path":target});
+            let compare_engines = compare && gpu_on;
+            let reusable = cached_ocr_matches(&prev, digest, compare_engines, gpu_on);
+            let vision = if !ocr {
+                None
+            } else if reusable {
+                Some(prev["vision"].clone())
+            } else {
+                Some(analyze(
+                    self,
+                    &img,
+                    compare_engines,
+                    (!compare && a.has("local-ocr") && self.client.is_some()).then_some(id),
+                ))
+            };
+            s["screenshot"] =
+                json!({"width":img.width(),"height":img.height(),"origin_x":x,"origin_y":y});
             s["digest"] = json!(digest);
             if let Some(mut vision) = vision {
-                if vision["partial"] == true {
-                    let _ = fs::remove_file(self.cached(id));
-                } else if !reusable {
-                    let cache =
-                        json!({"digest":digest,"compare":compare,"gpu_on":gpu_on,"vision":vision});
+                if vision["partial"] != true && !reusable {
+                    let cache = json!({"digest":digest,"png_digest":prev["png_digest"],
+                        "compare":compare_engines,"gpu_on":gpu_on,"vision":vision});
                     let dest = self.cached(id);
                     if let Ok(data) = serde_json::to_vec(&cache) {
                         if cache::trim(&self.dir, &dest, data.len() as u64).is_ok() {
                             let _ = write(&dest, &cache);
+                        }
+                    }
+                }
+                // WinRT-only searches share the OCR cache with the overview.
+                // Add the source to the response without changing the cached rows.
+                if compare && !compare_engines {
+                    for section in ["buttons", "text"] {
+                        for row in vision[section].as_array_mut().into_iter().flatten() {
+                            row.as_object_mut()
+                                .unwrap()
+                                .entry("source")
+                                .or_insert(json!("winrt"));
                         }
                     }
                 }
@@ -980,27 +1489,28 @@ impl App {
                 s["vision"] = vision;
             } else if prev["digest"] != digest {
                 let dest = self.cached(id);
-                let cache = json!({"digest":digest});
+                let cache = json!({"digest":digest,"png_digest":prev["png_digest"]});
                 if cache::trim(&self.dir, &dest, cache.to_string().len() as u64).is_ok() {
                     let _ = write(&dest, &cache);
                 }
             }
+            image = Some(img);
         }
         if !a.has("fast") && !a.has("no-text") && self.cfg["uia_enabled"] == true {
             s["uia"] = access::tree(id, a, &self.cfg)
                 .unwrap_or_else(|_| json!({"available":false,"elements":[]}))
         }
         self.require()?;
-        if a.has("probe") {
-            return Ok(s);
-        }
+        Ok((s, image))
+    }
+
+    pub(super) fn observation_identity(s: &V) -> V {
         // Keep action identity independently of evictable PNG and OCR data.
         let mut identity = json!({"window":s["window"],"observation_id":s["observation_id"],"screenshot":s["screenshot"],"digest":s["digest"]});
         if let Some(nodes) = s["uia"]["elements"].as_array() {
             identity["uia"] = json!({"elements":nodes.iter().map(|n|json!({"index":n["index"],"name":n["name"],"runtime_id":n["runtime_id"],"path":n["path"]})).collect::<Vec<_>>()});
         }
-        write(&self.path(id), &identity)?;
-        Ok(s)
+        identity
     }
     pub fn observe(&self, a: &Args) -> R<V> {
         let id = if a.get("window").is_some() {
@@ -1019,8 +1529,8 @@ impl App {
         } else {
             None
         };
-        let mut state = self.scan(id, a)?;
-        if a.has("llm") || a.has("delta") || a.get("find").is_some() {
+        let (mut state, image) = self.scan(id, a)?;
+        if compact_report(a) {
             if let Some(nodes) = state
                 .get_mut("uia")
                 .and_then(|u| u["elements"].as_array_mut())
@@ -1028,12 +1538,29 @@ impl App {
                 nodes.sort_by_key(|n| n["focused"] != true);
             }
         }
+        let mut identity = Self::observation_identity(&state);
         let mut s = view(state, a);
         if let Some(method) = activation {
             if desktop::fg() != id {
                 return err("activation_failed");
             }
             s["activation"] = json!(method);
+        }
+        if let Some(image) = image {
+            if !compact_report(a)
+                || a.has("include-image")
+                || a.has("save-screenshot")
+                || s["next"] == "image"
+            {
+                let path =
+                    json!(self.save_observation_image(id, a, &image, &identity["digest"])?);
+                s["screenshot"]["path"] = path.clone();
+                identity["screenshot"]["path"] = path;
+            }
+        }
+        self.require()?;
+        if !a.has("probe") {
+            write(&self.path(id), &identity)?;
         }
         if a.has("delta") {
             self.delta(id, a, &mut s)?;

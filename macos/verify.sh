@@ -34,7 +34,7 @@ let results = try lines.enumerated().map { index, line -> Object in
 precondition(results.count == 4)
 let info = results[0]["serverInfo"] as! Object
 precondition(info["name"] as? String == "slidehand")
-precondition(info["version"] as? String == "0.4.1")
+precondition(info["version"] as? String == "0.4.2")
 let names = (results[1]["tools"] as! [Object]).compactMap { $0["name"] as? String }
 precondition(names == ["acu_session","acu_windows","acu_snapshot","acu_batch"])
 func payload(_ index: Int) throws -> Object {

@@ -125,6 +125,7 @@ impl Args {
                 raw,
                 "fast"
                     | "llm"
+                    | "include-image"
                     | "compact"
                     | "no-refresh"
                     | "no-overlay"
@@ -276,7 +277,10 @@ impl App {
                                 }
                                 json!(v)
                             }
-                            "overlay" | "edge_glow" | "capture_overlay" | "replace_system_cursor" => match v.as_str() {
+                            "overlay"
+                            | "edge_glow"
+                            | "capture_overlay"
+                            | "replace_system_cursor" => match v.as_str() {
                                 "on" => json!(true),
                                 "off" => json!(false),
                                 _ => return err("invalid_argument"),

@@ -5,7 +5,10 @@ description: Observe and operate macOS desktop apps through MCP or the local CLI
 
 # Slidehand for macOS
 
-Prefer MCP. Start one `acu_session` with `{"action":"start"}`, use `acu_windows` to identify the target and `acu_snapshot` to observe it. Send actions as string arrays in `acu_batch.steps`. Stop your own session with `{"action":"stop"}` on completion or failure. Use the CLI workflow in the session guide when MCP is unavailable.
+1. Start one `acu_session` and use `acu_windows` to identify the target window. Use the CLI session guide when MCP is unavailable.
+2. Read the OCR rows from `acu_snapshot` or CLI `snapshot --window ID --fast --llm`. If you know the label, pass `find` in that first call. Use the evidence you already have when it answers the task. For unresolved or visual targets, follow the [snapshot guide](./snapshot.skill.md).
+3. Use the latest verified target for input. Send known steps in `acu_batch` and use its final result. After input, check the expected result with `expect-text` or a fresh observation when needed.
+4. Stop your own session on completion or failure.
 
 Read only the guides needed for this task. Resolve links relative to this file. CLI examples omit the executable. Use the absolute path to `bin/acu-mac` in the plugin root, two directories above this file. Build it first with `sh verify.sh` on macOS.
 

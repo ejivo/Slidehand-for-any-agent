@@ -6,7 +6,7 @@ import Foundation
 import ImageIO
 import Vision
 
-let acuVersion = "0.4.1"
+let acuVersion = "0.4.2"
 
 struct CommandError: Error {
     let message: String
@@ -146,7 +146,7 @@ func screenshot(_ options: [String: String], window: Window, folder: URL,
     var vision: [String: Any] = [
         "ocr": ocr, "coordinates": "window_points", "text": text, "buttons": buttons,
         "dialog_candidates": dialogs,
-        "review_image": buttons.isEmpty || buttons.contains(where: { $0["low_contrast"] as? Bool == true })
+        "review_image": rows.isEmpty || buttons.contains(where: { $0["low_contrast"] as? Bool == true })
             || Set(buttons.compactMap { ($0["text"] as? String)?.lowercased() }).count < buttons.count,
         "truncated": rows.count > 24
     ]
@@ -338,7 +338,7 @@ func parseOptions(_ arguments: [String]) throws -> [String: String] {
         result["operation"] = first
         tokens = tokens.dropFirst()
     }
-    let flags: Set<String> = ["activate", "no-activate", "fast", "compact", "llm", "refresh-llm", "no-screenshot",
+    let flags: Set<String> = ["activate", "no-activate", "fast", "compact", "llm", "include-image", "refresh-llm", "no-screenshot",
         "no-text", "no-vision", "no-ocr", "no-overlay", "agent-managed", "refresh-fast", "no-refresh", "dry-run",
         "delta", "local-ocr", "foreground-only"]
     while let option = tokens.popFirst() {

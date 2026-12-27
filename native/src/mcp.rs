@@ -12,8 +12,8 @@ fn tools() -> V {
          "inputSchema":{"type":"object","properties":{"action":{"enum":["start","status","stop"],"type":"string"}},"required":["action"],"additionalProperties":false}},
         {"name":"acu_windows","description":"List windows in the current control session.",
          "inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
-        {"name":"acu_snapshot","description":"Observe the foreground window. Fast OCR by default. Use controls for UI Automation. Coordinates are screenshot pixels.",
-         "inputSchema":{"type":"object","properties":{"window":{"type":"integer","minimum":1},"activate":{"type":"boolean"},"controls":{"type":"boolean"},"find":{"type":"string","minLength":1},"delta":{"type":"boolean"},"base_id":{"type":"string"},"local_ocr":{"type":"boolean"}},"additionalProperties":false}},
+        {"name":"acu_snapshot","description":"Use OCR rows first. Use find for labels, controls for UI Automation, delta for changes. Request include_image only for visual or unresolved targets. Coordinates are screenshot pixels.",
+         "inputSchema":{"type":"object","properties":{"window":{"type":"integer","minimum":1},"activate":{"type":"boolean"},"controls":{"type":"boolean"},"find":{"type":"string","minLength":1},"delta":{"type":"boolean"},"base_id":{"type":"string"},"local_ocr":{"type":"boolean"},"include_image":{"type":"boolean"}},"additionalProperties":false}},
         {"name":"acu_batch","description":"Run 1 to 24 desktop CLI argument arrays in order. Each value is a string. Use snapshot, expect-text, click-label, click, move, scroll, hold, drag, type, key, key-down, key-up, select, perform, set-value. Stops on failure. Returns last result.",
          "inputSchema":{"type":"object","properties":{"steps":{"type":"array","minItems":1,"maxItems":24,"items":{"type":"array","minItems":1,"items":{"type":"string"}}}},"required":["steps"],"additionalProperties":false}}
     ]})
@@ -45,7 +45,7 @@ fn argv(name: &str, p: &V) -> R<Vec<String>> {
                         out.push(format!("--{flag}={}", v.as_str().unwrap()))
                     }
                     "controls" if v.is_boolean() => (),
-                    "activate" | "delta" | "local_ocr" if v.is_boolean() => {
+                    "activate" | "delta" | "local_ocr" | "include_image" if v.is_boolean() => {
                         if v == true {
                             out.push(format!("--{flag}"))
                         }

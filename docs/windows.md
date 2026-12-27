@@ -2,18 +2,18 @@
 
 **主要开发者** [@zxiu210](https://github.com/zxiu210) · **项目协作** [@ejivo](https://github.com/ejivo)
 
-解压 `slidehand-0.4.1-win-x64.zip` 后，先用 PowerShell 在插件根目录运行下面两条命令。它们不启动桌面控制，也无需安装 GPU 包。
+解压 `slidehand-0.4.2-win-x64.zip` 后，先用 PowerShell 在插件根目录运行下面两条命令。它们不启动桌面控制，也无需安装 GPU 包。
 
 ```powershell
 .\cu.exe doctor
 .\cu.exe analyze --file .\assets\ocr-check.png
 ```
 
-检查版本是否为 0.4.1，再看 `vision.text` 中是否出现 `TEST 123`。若文字为空，检查 Windows 的英语 OCR 语言组件。测试图只验证文字识别，无法证明桌面输入权限或独显加速可用。
+检查版本是否为 0.4.2，再看 `vision.text` 中是否出现 `TEST 123`。若文字为空，检查 Windows 的英语 OCR 语言组件。测试图只验证文字识别，无法证明桌面输入权限或独显加速可用。
 
 从 Agent Computer Use 升级时，先结束旧会话并停用旧插件。在新的目录导入 Slidehand。手动注册 MCP 时可以保留原服务别名并更新程序路径。若任务使用独立宿主，切换目录后重新执行 `.\cu.ps1 host provision`。
 
-## 0.4.1 的 MCP 接入
+## 0.4.2 的 MCP 接入
 
 将整个 ZIP 解压后作为插件导入。通用插件读取根目录 mcp.json，旧版 Codex 插件读取 .mcp.json。同一个宿主只需注册一次。手动配置时用 cu.exe 的绝对路径作为 command，参数为 `["mcp"]`，传输方式为 stdio。无需开放网络端口。只支持命令行的 Agent 继续用 cu.ps1。
 
@@ -70,7 +70,7 @@ CLI 返回 UTF-8 JSON。`snapshot --save-screenshot <路径.png>` 可把截图�
 
 `snapshot --fast --window <ID>` 用 Windows 本机 OCR 和图像边界分析给出文字、按钮候选及对话框候选，并跳过本次 UI Automation 枚举。对话框底部最多有四个漏读的按钮候选会被单独裁出，合并进行一次补识别。结果放在 `state.vision`，`rect` 为 `[x, y, 宽, 高]`，按钮的 `center` 可作为坐标目标。文字识别依赖已安装的 Windows OCR 语言。
 
-Agent 先判断匹配的按钮标签和上下文能否唯一确定目标。目标缺失、标签重复或返回 `review_image: true` 时，打开 `state.screenshot.path` 的原图。无文字图标、透明控件和复杂自绘界面可能需要看原图。普通 `snapshot` 同时提供 UI Automation 和本地图像分析。用 `--no-vision` 可关闭额外图像分析。
+先用文字和控件核对目标。精简报告仅在建议看图或显式请求时写入 PNG。查看无文字图标、颜色或复杂布局时，使用完整快照或加上 `--include-image`。
 
 日常操作用 `snapshot --fast --compact` 获取按钮和文字。检查器在写入前按 1.2 GB 额度回收旧缓存。查询遇到缓存缺失会本地重建，窗口身份和控件验证记录单独保存。仅在结果不明确时请模型查看截图。
 
@@ -100,7 +100,7 @@ Agent 先判断匹配的按钮标签和上下文能否唯一确定目标。目�
 - `buttons`、`text` 每行是 `[文字, 中心X, 中心Y]`，`dialogs` 是 `[标题, 左, 上, 宽, 高]`。坐标原点为窗口截图左上角，单位见 `coordinates`。
 - `controls` 每行是 `[原始编号, 类型, 名称, 状态, 值]`，末尾空字段省略。焦点控件优先。把原始编号传给 `--element`。
 - `matches` 是在本次可用的按钮、文字和控件中匹配的行数，同一目标可能来自多个来源。先匹配再限制显示数量，最多展示 16 个按钮、8 行文字和 24 个控件。对话框作为上下文保留。
-- 遇到 `review_image`、`truncated`、重名或目标缺失，先看 `screenshot.path` 或完整快照。操作时传入最新的 `--observation-id`。
+- 精简报告优先读文字。按 `next` 提示选择 `report`（读行）、`find`（缩小查询）、`controls`（核对控件）或 `image`（查看原图）。报告可能省略图片路径，视觉任务可直接传 `include_image: true` 或 `--include-image`。仅使用最新观察，出现歧义或 `review_image` 时先核实目标再操作。
 
 ### 按名称多选
 

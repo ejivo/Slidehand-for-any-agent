@@ -683,15 +683,15 @@ impl App {
         let mut options = Args::default();
         options.v.insert("fast".into(), "true".into());
         options.v.insert("compare".into(), "true".into());
-        if a.has("probe") {
-            options.v.insert("probe".into(), "true".into());
-        }
         let mut prior = None;
         let first = desktop::info(id)?;
         let watch = (limit > 0)
             .then(|| desktop::ChangeWatch::new(first["pid"].as_u64().unwrap_or(0) as u32));
         loop {
-            let s = self.scan(id, &options)?;
+            let (s, _) = self.scan(id, &options)?;
+            if !a.has("probe") {
+                write(&self.path(id), &Self::observation_identity(&s))?;
+            }
             if s["window"]["pid"] != first["pid"]
                 || s["window"]["rect"] != first["rect"]
                 || desktop::fg() != id

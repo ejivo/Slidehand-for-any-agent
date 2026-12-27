@@ -18,7 +18,11 @@ A plain snapshot does not request a focus switch. Use `activate:true` when switc
 
 In the compact state, `buttons` and `text` rows are `[label,x,y]`, `dialogs` rows are `[title,left,top,width,height]`. Use the top-left of the screenshot as the origin, in screenshot pixels. Pass the returned x and y directly.
 
-Check `state.screenshot.path` or a full observation if the target is missing, duplicated, truncated or marked `review_image`. Temporary screenshots can be replaced by later observations. Export only when needed. A fresh snapshot replaces the previous observation ID for that window.
+Use the current report if it answers the task. If evidence is missing, narrow the query or request controls. Treat `next` as a hint and `review_image` as a warning. Verify any uncertain target before input. For unresolved targets, unlabeled icons or visual comparisons, request `include_image: true` in MCP or `--include-image` in the CLI to get a fresh image when the report omits the path.
+
+Read `state.screenshot.path` at most once per observation. Track the window and `observation_id`, since the same file path can hold a new frame. After a timeout, check current state before retrying any action. Export only when needed.
+
+With `find` and `controls: true`, a unique OCR and control match returns the control row once. Use `matched_control` with the current observation ID when the control supports the action.
 
 ## Deltas
 
