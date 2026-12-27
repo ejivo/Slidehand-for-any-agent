@@ -220,6 +220,7 @@ impl App {
             .map(PathBuf::from)
             .unwrap_or_else(|| root.join(".acu-state"));
         let mut cfg = json!({"agent_name":"Agent","overlay":true,"edge_glow":true,"edge_glow_opacity":0.55,"replace_system_cursor":false,"cursor_icon":null,"accent_color":"#339CFF","title_template":"{name} 正在使用你的电脑","cancel_text":"按 Esc 取消","gpu_ocr":"ask","uia_enabled":true,"uia_max_depth":10,"uia_max_nodes":400});
+        cfg["capture_overlay"] = json!(false);
         let file = home.join("config.json");
         if file.exists() {
             let c = read(&file)?;
@@ -275,7 +276,7 @@ impl App {
                                 }
                                 json!(v)
                             }
-                            "overlay" | "edge_glow" | "replace_system_cursor" => match v.as_str() {
+                            "overlay" | "edge_glow" | "capture_overlay" | "replace_system_cursor" => match v.as_str() {
                                 "on" => json!(true),
                                 "off" => json!(false),
                                 _ => return err("invalid_argument"),

@@ -1,5 +1,7 @@
 # Sessions on macOS
 
+Only on user request, run `./bin/acu-mac config set --capture-overlay on` before starting a session to allow the overlay in external display recordings. Use `off` to restore the default. This persistent preference may affect screenshots too. Slidehand does not start or stop an external recorder.
+
 Resolve the plugin root two directories above this file. Register the complete plugin in the host's plugin panel and let it load the bundled skill. See the [README](../../README.md) for setup and permissions.
 
 Build the source package once with `sh verify.sh` in the root on macOS before registration. Check `bin/acu-mac doctor` for Accessibility, Screen Recording and Input Monitoring. The user grants permissions. Keep the executable path stable. Vision is built in.

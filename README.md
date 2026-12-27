@@ -64,6 +64,8 @@ Slidehand 由 **[@zxiu210](https://github.com/zxiu210)** 主导开发，[@ejivo]
 
 ## 数据和控制权
 
+要在 NVIDIA App 或 OBS 的桌面录制中显示蓝框和提示条，请在**开始会话前**运行 Windows 的 `.\cu.exe config set --capture-overlay on` 或 macOS 的 `./bin/acu-mac config set --capture-overlay on`。默认关闭，将 `on` 换为 `off` 可恢复。实际效果取决于系统和采集方式。Slidehand 不会启动录制，Esc 只停止桌面控制。
+
 文字识别在本机完成。宿主可能把窗口标题、识别文本或截图传给模型，具体取决于它的配置。第一次试用建议选择不含敏感信息的窗口。
 
 点击后如果没有看到预期变化，让 Agent 重新查看窗口。尤其是发送、付款或删除操作，先确认上一步是否已经生效，避免重复执行。

@@ -26,7 +26,7 @@ final class FrameView: NSView {
     }
 }
 
-private func overlayPanel(frame: NSRect) -> NSPanel {
+private func overlayPanel(frame: NSRect, capture: Bool) -> NSPanel {
     let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: false)
     panel.backgroundColor = .clear
@@ -35,7 +35,7 @@ private func overlayPanel(frame: NSRect) -> NSPanel {
     panel.ignoresMouseEvents = true
     panel.level = .statusBar
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-    panel.sharingType = .none
+    panel.sharingType = capture ? .readOnly : .none
     return panel
 }
 
@@ -49,10 +49,10 @@ private final class OverlayHost {
 
     init(folder: URL) { self.folder = folder }
 
-    func show(_ record: SessionRecord, glow: Bool) {
+    func show(_ record: SessionRecord, glow: Bool, capture: Bool) {
         guard record.visible, let screen = NSScreen.main else { return }
         if glow {
-            let frame = overlayPanel(frame: screen.frame)
+            let frame = overlayPanel(frame: screen.frame, capture: capture)
             frame.contentView = FrameView(frame: NSRect(origin: .zero, size: screen.frame.size))
             frame.orderFrontRegardless()
             panels.append(frame)
@@ -66,7 +66,7 @@ private final class OverlayHost {
         let width = min(label.fittingSize.width + 34, screen.visibleFrame.width - 32)
         let frame = NSRect(x: screen.visibleFrame.midX - width / 2,
                            y: screen.visibleFrame.maxY - 48, width: width, height: 38)
-        let banner = overlayPanel(frame: frame)
+        let banner = overlayPanel(frame: frame, capture: capture)
         let background = NSView(frame: NSRect(origin: .zero, size: frame.size))
         background.wantsLayer = true
         background.layer?.backgroundColor = (dark
@@ -79,7 +79,7 @@ private final class OverlayHost {
         banner.orderFrontRegardless()
         panels.append(banner)
         if record.cursorMarker {
-            let marker = overlayPanel(frame: NSRect(x: 0, y: 0, width: 18, height: 18))
+            let marker = overlayPanel(frame: NSRect(x: 0, y: 0, width: 18, height: 18), capture: capture)
             let view = NSView(frame: NSRect(x: 0, y: 0, width: 18, height: 18))
             view.wantsLayer = true
             view.layer?.backgroundColor = NSColor.systemBlue.withAlphaComponent(0.78).cgColor
@@ -160,7 +160,7 @@ func runOverlay(_ options: [String: String]) throws {
         CGEvent.tapEnable(tap: tap, enable: false)
         CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
     }
-    host.show(record, glow: config.edgeGlow)
+    host.show(record, glow: config.edgeGlow, capture: config.captureOverlay ?? false)
     let timer = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { _ in host.tick() }
     defer { timer.invalidate() }
     try mark("ready", in: folder)

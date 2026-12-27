@@ -45,6 +45,8 @@ Agent 使用已安装插件中的绝对路径调用 `bin/acu-mac`。
 
 ## 会话与观察
 
+如需在外部录屏中显示蓝框、提示条和已启用的光标标记，在开始会话前运行 `./bin/acu-mac config set --capture-overlay on`，用 `./bin/acu-mac config show` 查看。默认为关闭，运行 `./bin/acu-mac config set --capture-overlay off` 恢复。设置从下一次会话开始生效。请选择整个显示器采集。部分 macOS 版本和采集工具会忽略窗口共享偏好，请先看预览。录制由外部软件控制，Esc 不会停止外部录制。
+
 ```sh
 ./bin/acu-mac session start --agent-managed --agent-name "Agent"
 ./bin/acu-mac windows

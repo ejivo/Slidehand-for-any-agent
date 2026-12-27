@@ -18,6 +18,7 @@ struct SessionRecord: Codable {
 struct Configuration: Codable {
     var agentName = "Agent"
     var edgeGlow = true
+    var captureOverlay: Bool?
     var cursorMarker = false
 }
 
@@ -200,6 +201,10 @@ func configure(_ operation: String, _ options: [String: String]) throws -> [Stri
     var config = try storedConfig()
     if operation == "set" {
         if let name = options["agent-name"] { config.agentName = String(name.prefix(60)) }
+        if let value = options["capture-overlay"] {
+            guard ["on", "off"].contains(value) else { throw CommandError("Choose on or off for overlay capture.") }
+            config.captureOverlay = value == "on"
+        }
         if let value = options["edge-glow"] {
             guard ["on", "off"].contains(value) else { throw CommandError("Choose on or off for edge glow.") }
             config.edgeGlow = value == "on"
@@ -213,6 +218,7 @@ func configure(_ operation: String, _ options: [String: String]) throws -> [Stri
         throw CommandError("Use config show or config set.")
     }
     return ["config": ["agent_name": config.agentName, "edge_glow": config.edgeGlow,
+                       "capture_overlay": config.captureOverlay ?? false,
                        "cursor_marker": config.cursorMarker]]
 }
 

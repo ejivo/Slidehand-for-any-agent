@@ -363,6 +363,9 @@ fn layer(
 }
 pub fn layers(app: &App, a: &Args, c: &mut Command) -> R<()> {
     let cfg = &app.cfg;
+    if cfg["capture_overlay"] == true {
+        c.args(["--include-in-capture", "yes"]);
+    }
     let (l, t) = (0, 0);
     let (sw, sh) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
     let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForSystem() } as f32 / 96.;

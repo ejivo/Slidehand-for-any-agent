@@ -147,6 +147,12 @@ Agent 先判断匹配的按钮标签和上下文能否唯一确定目标。目�
 
 ## 光标与覆盖层
 
+### 在外部录屏中显示覆盖层
+
+在新会话开始前运行 `.\cu.exe config set --capture-overlay on`，再用 `.\cu.exe config show` 检查 `capture_overlay`。默认关闭，用 `.\cu.exe config set --capture-overlay off` 恢复。设置保存在当前配置目录，重启控制会话后生效。
+
+在 NVIDIA App 中开启桌面捕获，或在 OBS 中选择显示器采集。单窗口或游戏采集通常不会包含独立的蓝框与提示条。开启后截图也可能包含覆盖层，影响 OCR。关闭时系统会请求排除覆盖层，但部分采集工具可能忽略此设置。录制、音频和停止录制均由外部软件控制，Esc 只停止 Slidehand 控制。
+
 系统光标替换默认关闭。可使用 `config set --replace-system-cursor on` 开启，或用 `config set --edge-glow off` 关闭边框。自定义光标通过 `config set --cursor-icon <PNG 路径>` 指定，图标左上角为点击位置。传入 `default` 可恢复技能内置的图标。
 
 ## 构建原生程序

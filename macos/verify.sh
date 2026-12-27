@@ -9,6 +9,11 @@ ACU_HOME=$(mktemp -d "${TMPDIR:-/tmp}/acu-verify.XXXXXXXX")
 export ACU_HOME
 trap 'rm -f "$ACU_HOME/command.lock" "$ACU_HOME/replies.jsonl"; rmdir "$ACU_HOME"' EXIT
 ./bin/acu-mac doctor
+./bin/acu-mac config show | grep -Eq '"capture_overlay"[[:space:]]*:[[:space:]]*false'
+./bin/acu-mac config set --capture-overlay on
+./bin/acu-mac config show | grep -Eq '"capture_overlay"[[:space:]]*:[[:space:]]*true'
+./bin/acu-mac config set --capture-overlay off
+rm -f "$ACU_HOME/config.json"
 ./bin/acu-mac mcp > "$ACU_HOME/replies.jsonl" <<'REQUESTS'
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"verify","version":"1"}}}
 {"jsonrpc":"2.0","method":"notifications/initialized"}
