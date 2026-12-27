@@ -1,4 +1,9 @@
 function Write-PluginArchive([string]$platform,[hashtable]$entries,[string]$release,[string]$product='slidehand') {
+    if ($product -eq 'slidehand' -and $platform -in @('win-x64', 'macos-source')) {
+        $license = Get-Item -LiteralPath "$PSScriptRoot/LICENSE" -ErrorAction Stop
+        if (!$license.Length) { throw 'Empty Slidehand LICENSE' }
+        $entries['LICENSE'] = $license.FullName
+    }
     $dst = Join-Path $PSScriptRoot "$product-$release-$platform.zip"
     $tmp = "$dst.$([guid]::NewGuid().ToString('N')).tmp"
     try {

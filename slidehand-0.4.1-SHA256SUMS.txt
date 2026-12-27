@@ -1,3 +1,3 @@
-3c3234b778f73fe23a289734bdaed8485931e664090649ec33ba9ad72b5061a5  slidehand-0.4.1-win-x64.zip
+17cef72979756d28f1ea817864213360fc46eb6ec64693f002ad056ea6ed2f71  slidehand-0.4.1-win-x64.zip
 64354deaf9ba23ded24bf7c1528dc76a4a636f7cbab43efa35e0efdb0e25e2d8  slidehand-0.4.1-win-x64-gpu.zip
-07ab0ca8db5a408fb8a618d6b51623635ad0b5db169059ce4786b4b66f53abaa  slidehand-0.4.1-macos-source.zip
+f8d8e8f86cd673da5583b15195e4ebeaa84c6ef9123de934fed91bc8f2163231  slidehand-0.4.1-macos-source.zip
