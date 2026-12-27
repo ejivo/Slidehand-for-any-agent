@@ -1,0 +1,184 @@
+# Slidehand · Windows 操作手册
+
+**主要开发者** [@zxiu210](https://github.com/zxiu210) · **项目协作** [@ejivo](https://github.com/ejivo)
+
+解压 `slidehand-0.4.1-win-x64.zip` 后，先用 PowerShell 在插件根目录运行下面两条命令。它们不启动桌面控制，也无需安装 GPU 包。
+
+```powershell
+.\cu.exe doctor
+.\cu.exe analyze --file .\assets\ocr-check.png
+```
+
+检查版本是否为 0.4.1，再看 `vision.text` 中是否出现 `TEST 123`。若文字为空，检查 Windows 的英语 OCR 语言组件。测试图只验证文字识别，无法证明桌面输入权限或独显加速可用。
+
+从 Agent Computer Use 升级时，先结束旧会话并停用旧插件。在新的目录导入 Slidehand。手动注册 MCP 时可以保留原服务别名并更新程序路径。若任务使用独立宿主，切换目录后重新执行 `.\cu.ps1 host provision`。
+
+## 0.4.1 的 MCP 接入
+
+将整个 ZIP 解压后作为插件导入。通用插件读取根目录 mcp.json，旧版 Codex 插件读取 .mcp.json。同一个宿主只需注册一次。手动配置时用 cu.exe 的绝对路径作为 command，参数为 `["mcp"]`，传输方式为 stdio。无需开放网络端口。只支持命令行的 Agent 继续用 cu.ps1。
+
+MCP 连接支持多次调用。初始化和列举工具均不会启动覆盖层。在桌面任务开始和结束时显式调用 acu_session。默认在 MCP 进程直接执行，无需注册任务。需要独立宿主时，在交互 PowerShell 注册后运行 `.\cu.ps1 host start`，MCP 会通过命名管道连接已启动的宿主。正常关闭标准输入、空闲十分钟或实体 Esc 也会触发清理或停止控制。强行终止进程后重新检查 session status，必要时从 CLI 执行 session stop。
+
+| 工具 | arguments 示例 |
+|---|---|
+| acu_session | `{"action":"start"}`、`{"action":"status"}`、`{"action":"stop"}` |
+| acu_windows | `{}` |
+| acu_snapshot | `{"window":123,"activate":true,"delta":true,"local_ocr":true}` |
+| acu_batch | `{"steps":[["expect-text","--window","123","--text","详情"],["snapshot","--window","123","--fast","--llm"]]}` |
+
+将示例窗口号替换为实际 ID。快照默认返回精简 OCR，controls 为 true 时也查询 UIA。批次最多 24 步，单次请求最多 1 MiB。所有步骤参数都用字符串。批次内无需临时文件，禁用读取外部文本文件和导出截图。启动应用、配置插件、注册计划任务和文件导出仍使用本地 CLI。遇到 session_in_use 时不要接管另一连接。连接中断或输入结果不确定时先重新观察。
+
+expect-text 和 click-label 在等待时监听目标进程的可访问性事件，收到通知后重新识别。没有事件时约每 100 毫秒复查一次，另计识别耗时。
+
+## Agent 接入
+
+解压 Windows x64 包后，在根目录执行 `.\cu.exe gpu-probe`。这一步不启动桌面会话。仅当 `ask_user` 为 true 时，询问是否启用额外的本地独显识别，告知用户显存占用和首次加载开销。未同意则保留 WinRT。明确拒绝时执行 `.\cu.exe config set --gpu-ocr off`。
+
+通过宿主的插件导入接口注册含 `plugin.json` 的完整目录，确认插件栏中出现 Slidehand，再由插件加载内置技能。保留 `bin`、`assets` 和 `skills`。在交互 PowerShell 中使用 `cu.ps1` 入口，插件可为点击和滚动自动选择输入方式。无需 Python、pip 或虚拟环境。
+
+在 Windows 交互桌面使用 `.\cu.ps1 doctor`。需要跨临时 shell 保活时，在交互 PowerShell 中运行一次 `.\cu.ps1 host provision`，注册当前账户的按需计划任务。随后用 `.\cu.ps1 session start --agent-managed` 启动，`.\cu.ps1 host status` 查看状态，`.\cu.ps1 session stop` 结束会话。移动插件目录或升级旧版后重新注册。默认数据目录为插件下的 `.acu-state`，可设置 `ACU_HOME`。直接模式下 `job_bound` 表示宿主可能回收子进程。
+
+## 可选独显组件
+
+按主包文件名选择同一版本的独显附属包。没有匹配包时继续使用 Windows OCR。
+
+| 主包后缀 | 同版本附属包后缀 | 使用方式 |
+|---|---|---|
+| Slidehand 的 `win-x64.zip` | `win-x64-gpu.zip` | 按下文操作 |
+| 旧版 `win-x64-rust.zip` | `win-x64-gpu.zip` | 按对应版本说明解压 |
+| 旧版 `win-x64.zip`（0.3.5、0.4.0 Python 版） | `win-x64-python-gpu.zip` | 预检通过并征得同意后按包内 `gpu-python/README.md` 离线安装，支持常规 CPython 3.11 至 3.14 x64 |
+
+仅在用户同意后将 GPU 附加包解压至插件根目录，确保 `gpu/onnxruntime.dll` 存在。执行 `.\cu.exe config set --gpu-ocr on`，用内置测试图自检。支持 DirectX 12、专用显存至少 2048 MiB 的独显可尝试启用。可用 `off` 关闭，`ask` 重置。
+
+普通快照优先使用 WinRT。启用组件后，`--find`、`expect-text`、`click-label` 或 `snapshot --compare` 会在本机对照 WinRT 和 DirectML。标签来源为 `both`、`winrt`、`directml` 或 `conflict`。冲突保留另一种读法。双路模式只自动点击双方确认的唯一按钮。可用 `cu.exe analyze --file image.png --compare --repeat 5` 离线测试。
+
+## 运行会话
+
+宿主使用本机命名管道，通过进程身份和本次启动标识核对请求，忽略旧版遗留的 request.json。更新前先结束旧会话。解压后在交互 PowerShell 运行一次 `.\cu.ps1 host provision`，再用 `.\cu.ps1 host status` 检查 `task_valid`。直接调用 cu.exe 的 status 只查询注册标记。连接中断会报告 host_disconnected，先核实实际画面，避免重复执行。
+
+- 用插件目录中 `cu.ps1` 的绝对路径调用命令。Agent 需要操作桌面时运行 `session start --agent-managed`，可附加 `--agent-name`。控制时显示蓝色提示条和边框。
+- 用 `windows` 定位目标窗口，用 `launch --path <路径>` 打开应用或文档。向 EXE 传参时，每项用一个 `--arg=<值>`。
+- 用 `snapshot` 截取当前前台窗口。用 `snapshot --window <ID> --activate` 显式切换目标。截图坐标从图片左上角开始，控件索引来自本次返回的 `state.uia.elements`。
+- 按任务使用 `click`、`hold`、`drag`、`scroll`、`type`、`key`、`set-value` 或 `perform`。传入 `--observation-id` 可以检查观察是否过期。输入成功表示 Windows 接收了输入。动作后的快照可以用 `screen_changed` 查看画面是否变化，也可用 `expect-text` 核对具体结果。
+- 同一任务复用当前会话。完成或失败后，在回复前执行 `session stop`。实体 Esc 可取消，收到 `user_cancelled` 时停止操作。若 Agent 中断，后台进程空闲 10 分钟后清理会话。
+
+CLI 返回 UTF-8 JSON。`snapshot --save-screenshot <路径.png>` 可把截图保存到会话目录外。相对路径按调用者的工作目录解析。Chromium 若只暴露部分控件，可用截图定位。
+
+会话内快照和识别缓存共用 1.2 GB（1,200,000,000 字节）的磁盘额度，超限时优先清理最旧文件。会话结束后清理临时数据。通过 `--save-screenshot` 导出到会话目录外的副本由调用者管理。
+
+### 快速截图分析
+
+`snapshot --fast --window <ID>` 用 Windows 本机 OCR 和图像边界分析给出文字、按钮候选及对话框候选，并跳过本次 UI Automation 枚举。对话框底部最多有四个漏读的按钮候选会被单独裁出，合并进行一次补识别。结果放在 `state.vision`，`rect` 为 `[x, y, 宽, 高]`，按钮的 `center` 可作为坐标目标。文字识别依赖已安装的 Windows OCR 语言。
+
+Agent 先判断匹配的按钮标签和上下文能否唯一确定目标。目标缺失、标签重复或返回 `review_image: true` 时，打开 `state.screenshot.path` 的原图。无文字图标、透明控件和复杂自绘界面可能需要看原图。普通 `snapshot` 同时提供 UI Automation 和本地图像分析。用 `--no-vision` 可关闭额外图像分析。
+
+日常操作用 `snapshot --fast --compact` 获取按钮和文字。检查器在写入前按 1.2 GB 额度回收旧缓存。查询遇到缓存缺失会本地重建，窗口身份和控件验证记录单独保存。仅在结果不明确时请模型查看截图。
+
+### 按文字执行本地操作
+
+连续观察推荐 `snapshot --window 123 --fast --delta --local-ocr`。首次返回精简基线，后续仅返回变化的行及 removed 中的旧行。rows_changed 仅表示可见输出行发生了变化。可传 `--base-id <上一次的 observation_id>`，基线丢失或不匹配会返回新的 baseline。阅读基线时也要保留 truncated 和 review_image 提示。窗口切换、条件查询变化或布局变化后，用完整快照核对位置。
+
+局部 OCR 仅在常驻宿主中按需启用，保留最近一个窗口的一帧，最多 64 MiB。对窄条变化区域加上下文后识别，最多连续复用八次。变化过大、边界不可靠、双路比对、--find 和文字操作均走完整识别。partial 为 true 时结果用于观察。浅色按钮会复查边界与文字，必要时在同一坐标查询 UIA。遇到 conflict 或 ocr_unconfirmed 先核对截图。
+
+已知目标和预期结果时，用一次 `batch --file steps.json` 在本机完成查找、点击和验证。下例假设前台窗口 ID 为 123，点击“展开详情”后出现“收起详情”。
+
+```json
+[
+  ["click-label", "--window", "123", "--text", "展开详情"],
+  ["expect-text", "--window", "123", "--text", "收起详情"]
+]
+```
+
+`click-label` 在全部识别结果中查找整条文字，忽略大小写和多余空白。仅当唯一匹配项为按钮且间隔至少 60 毫秒的两次观察位置相同时，才单击一次左键。重名、移动、消失或失去前台焦点时停止。默认等待 1500 毫秒，可用 `--wait-ms 0` 至 `5000` 调整查找的重试时间，识别和第二次确认另计。
+
+单独运行 `click-label --window 123 --text "展开详情" --dry-run` 只检查目标并返回位置。预演仅作用于当前一步。OCR 可能漏读同名文字或误判按钮，仅用于已授权、可撤销的低风险操作。付款、发送、删除等操作须另行确认目标。若验证失败，先观察实际界面，避免重复点击。
+
+### 给模型的精简输出
+
+用 `snapshot --window 123 --fast --llm` 读取画面。已知目标时用 `snapshot --window 123 --fast --find "保存"`，自动启用精简格式，忽略大小写做子串匹配。去掉 `--fast` 可同时查询辅助功能控件。支持在 batch 的最后一步使用。单独执行点击、键入等动作时，可加 `--refresh-llm` 直接取得下一份快速观察。
+
+- `buttons`、`text` 每行是 `[文字, 中心X, 中心Y]`，`dialogs` 是 `[标题, 左, 上, 宽, 高]`。坐标原点为窗口截图左上角，单位见 `coordinates`。
+- `controls` 每行是 `[原始编号, 类型, 名称, 状态, 值]`，末尾空字段省略。焦点控件优先。把原始编号传给 `--element`。
+- `matches` 是在本次可用的按钮、文字和控件中匹配的行数，同一目标可能来自多个来源。先匹配再限制显示数量，最多展示 16 个按钮、8 行文字和 24 个控件。对话框作为上下文保留。
+- 遇到 `review_image`、`truncated`、重名或目标缺失，先看 `screenshot.path` 或完整快照。操作时传入最新的 `--observation-id`。
+
+### 按名称多选
+
+先观察前台窗口，再用 `select --window 123 --names "A.txt" "C.txt" "E.txt"`，可附加 `--observation-id`。支持在 batch 中调用。命令会替换当前列表的选区，逐一核对可见列表项的完整名称，再通过 UI Automation 选择并读回数量。重名、缺项或跨列表时停止。若应用未暴露列表项，重新观察选区，再决定是否按住 Ctrl 逐个点击。
+
+### 批量执行固定步骤
+
+`batch --file <路径.json>` 在当前会话里执行一组桌面命令。每步是一个 CLI 参数数组。支持截图、检查文字、鼠标和键盘动作以及 UI Automation 操作。可以先取快照，再把已确定的窗口和坐标写进批次。
+
+```json
+[
+  ["expect-text", "--window", "123", "--text", "输入名称"],
+  ["click", "--window", "123", "--x", "200", "--y", "120"],
+  ["type", "--window", "123", "--text", "测试"],
+  ["key", "--window", "123", "--key", "enter"],
+  ["expect-text", "--window", "123", "--text", "保存成功"]
+]
+```
+
+命令返回成功执行的步数和最后一步的结果，中间动作省略自动刷新。失败时停止，返回失败步骤和已完成步数。已执行的操作可能已经改变界面。每次最多 24 步。`expect-text` 使用前台窗口的本地 OCR，忽略大小写和多余空白，按整条文字匹配。默认等待 1500 毫秒，可通过 `--wait-ms` 调整重试时间。
+
+### 批次条件与输入方式
+
+批次内的步骤可以附加 `--if-text <完整文字> --if-wait-ms 500`，只有目标窗口前台出现该文字才执行这一步。默认不等待，最多 5000 毫秒。未出现时仅跳过该步骤，序号记入 skipped，后续步骤照常执行。需要阻断后续操作请用 expect-text。识别冲突会停止批次。失败时会尝试释放本批次新按下的键，release_failed 记录释放失败的键。key-up 不接受条件。
+
+通过 cu.ps1 执行 batch 时，Windows 设置的点击、滚动和适用的 click-label 会用隐藏的 C# 辅助程序调用同一输入库。也可以给批次内的 click 或 scroll 单步指定 `--input desktop`，每轴滚动不超过 24 格。仅在尚未派发点击或滚动事件时允许切换输入方式。键入指定控件时通过 UIA 聚焦，焦点验证失败即停止。
+
+### 键盘输入
+
+- 用 `type --window <ID> --text "你好"` 键入文本。多行内容可保存为 UTF-8 文件，再用 `type --window <ID> --text-file <路径>` 键入。
+- 用 `--interval-ms 40` 设置逐字符间隔，范围 0 到 2000 毫秒。也可用 `--element <索引>` 先聚焦指定控件。
+- 单键和快捷键用 `key --window <ID> --key enter` 或 `key --window <ID> --key ctrl+a`。
+- 长按用 `key-down --window <ID> --key shift`。命令返回后按键仍保持，Agent 可以继续观察同一窗口或执行其他操作，直到调用 `key-up --key shift`。两条命令都支持 batch，一次指定一个键。窗口失去前台焦点、用户按 Esc 或会话结束时会清理仍按住的键。
+- 在文件资源管理器中逐个多选时，先用 `key-down --window <ID> --key ctrl`，依次 `click` 目标文件，再用 `key-up --key ctrl`。框选时可从空白处执行 `drag`。
+
+### 鼠标操作
+
+- 单击用 `click --window <ID> --x <X> --y <Y>`，也可用 `--element <索引>`。每次点击按住 50 毫秒后松开。用 `--button right` 或 `--button middle` 点击右键或中键，用 `--count 2` 双击。
+- 长按用 `hold --window <ID> --x <X> --y <Y> --duration-ms 800`。支持控件索引，也可指定鼠标键。默认按住 800 毫秒。
+- 拖动用 `drag --window <ID> --from-x <X1> --from-y <Y1> --to-x <X2> --to-y <Y2>`。默认用 350 毫秒移动，可用 `--duration-ms` 调整。
+- 滚动用 `scroll --window <ID> --x <X> --y <Y> --dy 3`。竖向 `--dy` 的正值向下，横向 `--dx` 的正值向右。
+
+用 `.\cu.ps1 click …` 或 `.\cu.ps1 scroll …` 操作窗口。Windows 设置优先使用交互 PowerShell 的输入方式。其他窗口从原生程序开始，光标定位失败且点击或滚轮尚未发送时可以切换。若动作可能已送达，先观察实际界面再决定下一步。滚动兼容路径支持每轴最多 24 格。需要显式选择该路径时，可使用 `cu.ps1 desktop-input`。
+
+## 光标与覆盖层
+
+系统光标替换默认关闭。可使用 `config set --replace-system-cursor on` 开启，或用 `config set --edge-glow off` 关闭边框。自定义光标通过 `config set --cursor-icon <PNG 路径>` 指定，图标左上角为点击位置。传入 `default` 可恢复技能内置的图标。
+
+## 构建原生程序
+
+完整 Windows 包在 PowerShell 7 执行 `.\build-native.ps1 -WindowsOnly`。需要 .NET Framework 4 的 C# 编译器和 System.Web.Extensions。构建包括 desktop-input.dll 与 batch-input.exe。单独更新 cu.exe 时须保证配套文件来自同一构建。
+
+Windows 构建默认生成同版 Rust 主包和独显附属包。发布时把两份 ZIP 一起放入 GitHub Release 附件。独显文件缺失或与 `gpu-hashes.psd1` 不符会中止构建。仅构建 macOS 时用 `-MacOnly`，无需准备独显依赖。
+
+首次构建可用以下命令准备独立依赖目录，仅用于提取 DLL、模型和许可证。也可以用 `-GpuSource` 指定已有的 `site-packages`。默认依次查找 `.gpu-build` 和 `.smoke-gpu-ocr` 下的 `Lib/site-packages`。
+
+```powershell
+py -3.14 -m pip install --only-binary=:all: --no-deps --target .gpu-build/Lib/site-packages -r requirements-gpu.txt
+.\build-native.ps1 -WindowsOnly
+```
+
+如需重建历史 Python 附属包，保留项目根目录中的 0.3.5 和 0.4.0 Python 主包。使用 Windows x64 的常规 CPython 3.14 和新版 pip 下载四种解释器的依赖，再离线检查和打包。每份约 260 MiB，使用 GitHub Release 附件分发。
+
+```powershell
+foreach ($minor in 11..14) {
+    python -m pip download --only-binary=:all: --python-version "3.$minor" --dest .smoke-gpu-wheels -r requirements-gpu.txt
+    if ($LASTEXITCODE) { throw "CPython 3.$minor download failed" }
+}
+.\build-python-gpu.ps1
+```
+
+在插件根目录运行 `cargo build --locked --release --manifest-path native/Cargo.toml`，将 `native/target/release/cu.exe` 放到根目录，将 `native/target/release/cu-host.exe` 放到 `bin` 目录。下方为覆盖层构建流程。
+
+`bin/cu-overlay.exe` 随插件目录提供。若需要从源码构建，在 Windows x64 的 MSVC Rust 工具链中运行以下命令。
+
+```powershell
+$env:RUSTFLAGS = '-C target-feature=+crt-static'
+cargo build --release --locked --manifest-path overlay-src/Cargo.toml
+Copy-Item overlay-src/target/release/cu-overlay.exe bin/cu-overlay.exe
+```
+

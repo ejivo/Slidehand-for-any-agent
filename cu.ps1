@@ -1,68 +1,149 @@
-$acuPreviousHome = $env:ACU_HOME
-$acuExitCode = 1
-try {
-    if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'run_cu.py') -PathType Leaf) {
-        $entry = Join-Path $PSScriptRoot 'run_cu.py'
-        $python = if ($env:ACU_PYTHON) {
-            [IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($env:ACU_PYTHON))
-        } else {
-            Join-Path $PSScriptRoot '.venv/Scripts/python.exe'
-        }
-        if (!$env:ACU_HOME) { $env:ACU_HOME = Join-Path $PSScriptRoot '.acu-state' }
-    } else {
-        $env:ACU_HOME = $PSScriptRoot
-        $python = Join-Path $PSScriptRoot 'venv/Scripts/python.exe'
-        $entry = Join-Path $PSScriptRoot 'app/run_cu.py'
-    }
-    if (!(Test-Path -LiteralPath $python -PathType Leaf)) {
-        throw 'Prepare the Python environment described in README.md or set ACU_PYTHON to its python.exe.'
-    }
-    $statePath = [IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($env:ACU_HOME))
-    $env:ACU_HOME = $statePath
-    $marker = Join-Path $statePath 'desktop-task-ready'
+$entry = Join-Path $PSScriptRoot 'cu.exe'
+if (!(Test-Path -LiteralPath $entry -PathType Leaf)) {
+    throw 'Missing cu.exe. Extract the complete Windows Rust package.'
+}
 
-    if ($args.Count -ge 2 -and $args[0] -eq 'host' -and $args[1] -eq 'provision') {
-        $ErrorActionPreference = 'Stop'
-        $task = & $python -B -E -X utf8 $entry host task-name
-        if ($LASTEXITCODE -ne 0) { throw 'Could not identify the desktop task.' }
-        $taskName = ($task | ConvertFrom-Json).host.task
-        $pythonw = Join-Path (Split-Path -Parent $python) 'pythonw.exe'
-        if (!(Test-Path -LiteralPath $pythonw -PathType Leaf)) { throw 'pythonw.exe is required for the on-demand desktop host.' }
-        [IO.Directory]::CreateDirectory($statePath) | Out-Null
-        $arguments = '-B -E -X utf8 "' + $entry + '" host serve --automatic --installation "' + $statePath + '"'
-        $action = New-ScheduledTaskAction -Execute $pythonw -Argument $arguments -WorkingDirectory $PSScriptRoot
-        $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value) -LogonType Interactive -RunLevel Limited
-        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
-        Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal -Settings $settings -Force | Out-Null
-        [IO.File]::WriteAllText($marker, $taskName)
-        @{ok=$true; host=@{registered=$true; task=$taskName}} | ConvertTo-Json -Compress
-        $acuExitCode = 0
-    } else {
-        if ($args.Count -ge 3 -and $args[0] -eq 'session' -and $args[1] -eq 'start' -and
-            $args -contains '--agent-managed' -and (Test-Path -LiteralPath $marker)) {
-            $taskName = (Get-Content -LiteralPath $marker -Raw).Trim()
-            if ($taskName -match '^AgentComputerUse-[a-f0-9]{20}$') {
-                $status = & $python -B -E -X utf8 $entry host status | ConvertFrom-Json
-                if (!$status.host.active) {
-                    try {
-                        Start-ScheduledTask -TaskName $taskName -ErrorAction Stop
-                        $deadline = [DateTime]::UtcNow.AddSeconds(12)
-                        do {
-                            Start-Sleep -Milliseconds 100
-                            $status = & $python -B -E -X utf8 $entry host status | ConvertFrom-Json
-                        } until ($status.host.active -or [DateTime]::UtcNow -ge $deadline)
-                    } catch {
-                        # The CLI retains its own scheduler error and structured diagnostics.
+$provisionHost = $args.Count -eq 2 -and $args[0] -ceq 'host' -and $args[1] -ceq 'provision'
+$startManagedHost = $args.Count -ge 3 -and $args[0] -ceq 'session' -and $args[1] -ceq 'start' -and
+    ('--agent-managed' -cin $args -or '--agent-managed=true' -cin $args)
+$checkHost = $args.Count -eq 2 -and $args[0] -ceq 'host' -and $args[1] -ceq 'status'
+$warmHost = $args.Count -eq 2 -and $args[0] -ceq 'host' -and $args[1] -ceq 'start'
+if ($provisionHost -or $startManagedHost -or $checkHost -or $warmHost) {
+    try {
+        function Get-AcuHostStatus {
+            $response = & $entry host status | ConvertFrom-Json -ErrorAction Stop
+            if (!$response.ok) { throw $response.error.message }
+            return $response.host
+        }
+
+        $acuHost = Get-AcuHostStatus
+        if ($provisionHost) {
+            $hostLauncher = Join-Path $PSScriptRoot 'bin/cu-host.exe'
+            if (!(Test-Path -LiteralPath $hostLauncher -PathType Leaf)) {
+                throw 'Missing bin/cu-host.exe. Extract the complete Windows Rust package.'
+            }
+            # Quote the installation path using Windows argv rules, including a trailing slash.
+            $installation = '"' + ($acuHost.state_directory -replace '(\\+)$', '$1$1') + '"'
+            $action = New-ScheduledTaskAction -Execute $hostLauncher -Argument $installation -WorkingDirectory $PSScriptRoot -ErrorAction Stop
+            $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+            $principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited -ErrorAction Stop
+            $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -ErrorAction Stop
+            Register-ScheduledTask -TaskName $acuHost.task -Action $action -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null
+            [IO.File]::WriteAllText((Join-Path $acuHost.state_directory 'rust-task'), $acuHost.task)
+            @{ok=$true; host=Get-AcuHostStatus} | ConvertTo-Json -Compress -Depth 4
+            exit 0
+        }
+
+        if ($checkHost -or ($acuHost.registered -and !$acuHost.active)) {
+            $task = Get-ScheduledTask -TaskName $acuHost.task -TaskPath '\' -ErrorAction SilentlyContinue
+            $expected = Join-Path $PSScriptRoot 'bin/cu-host.exe'
+            $quoted = '"' + ($acuHost.state_directory -replace '(\\+)$', '$1$1') + '"'
+            $valid = $task -and $task.State -ne 'Disabled' -and $task.Actions.Count -eq 1 -and
+                $task.Actions[0].Execute -eq $expected -and $task.Actions[0].Arguments -eq $quoted -and
+                (Test-Path -LiteralPath $expected -PathType Leaf)
+            $acuHost | Add-Member -NotePropertyName task_valid -NotePropertyValue ([bool]$valid)
+            if ($checkHost) {
+                $acuHost.registered = $acuHost.registered -and $valid
+                @{ok=$true; host=$acuHost} | ConvertTo-Json -Compress -Depth 4
+                exit 0
+            }
+            if (!$valid) { throw 'Missing or outdated task. Run .\cu.ps1 host provision.' }
+        }
+        if ($acuHost.registered -and !$acuHost.active) {
+            Start-ScheduledTask -TaskName $acuHost.task -ErrorAction Stop
+            $wait = [Diagnostics.Stopwatch]::StartNew()
+            do {
+                $acuHost = Get-AcuHostStatus
+                if ($acuHost.active) { break }
+                Start-Sleep -Milliseconds 80
+            } while ($wait.ElapsedMilliseconds -lt 9000)
+            if (!$acuHost.active) { throw 'The scheduled host did not become ready.' }
+        }
+        if ($warmHost) {
+            if (!$acuHost.active) {throw 'Run .\cu.ps1 host provision before host start.'}
+            @{ok=$true; host=$acuHost} | ConvertTo-Json -Compress -Depth 4
+            exit 0
+        }
+    } catch {
+        $code = if ($provisionHost) { 'host_scheduler_unavailable' } else { 'host_unavailable' }
+        @{ok=$false; error=@{code=$code; message=$_.Exception.GetBaseException().Message}} | ConvertTo-Json -Compress
+        exit 1
+    }
+}
+
+$manualPointer = $args.Count -gt 0 -and $args[0] -eq 'desktop-input'
+$pointerLibrary = Join-Path $PSScriptRoot 'bin/desktop-input.dll'
+$autoPointer = $args.Count -gt 0 -and $args[0] -in @('click', 'scroll') -and
+    (Test-Path -LiteralPath $pointerLibrary -PathType Leaf)
+if ($manualPointer -or $autoPointer) {
+    try {
+        if ($manualPointer) {
+            if ($args.Count -lt 2 -or $args[1] -notin @('click', 'scroll')) {
+                throw [InvalidOperationException]::new('invalid_argument')
+            }
+            $actionArgs = $args[1..($args.Count - 1)]
+            $response = & $entry @actionArgs --prepare-pointer
+        } else {
+            $response = & $entry @args --auto-pointer
+        }
+        $status = $LASTEXITCODE
+        if ($status -ne 0) {
+            $response
+            exit $status
+        }
+        $plan = ($response | ConvertFrom-Json -ErrorAction Stop).pointer
+        if (!$plan) {
+            $response
+            exit $status
+        }
+        if (!('AcuDesktopInput' -as [type])) {
+            Add-Type -Path $pointerLibrary -ErrorAction Stop
+        }
+        $observationStamp = [IO.File]::GetLastWriteTimeUtc($plan.observation_file)
+        $sessionPath = Join-Path $plan.directory 'session.json'
+        $sessionStamp = [IO.File]::GetLastWriteTimeUtc($sessionPath)
+        $session = Get-Content -LiteralPath $sessionPath -Raw | ConvertFrom-Json
+        $observation = Get-Content -LiteralPath $plan.observation_file -Raw | ConvertFrom-Json
+        if ($session.session_id -ne $plan.session_id -or $session.pid -ne $plan.overlay_pid) {
+            throw [InvalidOperationException]::new('no_active_session')
+        }
+        if ($observation.observation_id -ne $plan.observation_id) {
+            throw [InvalidOperationException]::new('stale_observation')
+        }
+        [AcuDesktopInput]::Perform(
+            $plan.action, $plan.window, $plan.pid, [int[]]$plan.rect, $plan.x, $plan.y,
+            $plan.dx, $plan.dy, $plan.down, $plan.up, $plan.count, $plan.directory,
+            $plan.overlay_pid, $plan.observation_file, $observationStamp, $sessionStamp)
+        $reply = @{ok=$true; action=$plan.action; window=$plan.window; method='desktop-input'}
+        if (!$plan.no_refresh) {
+            $snapshotArgs = @('snapshot', '--window', $plan.window)
+            if ($plan.refresh_llm) { $snapshotArgs += @('--fast', '--llm') }
+            elseif ($plan.refresh_fast) { $snapshotArgs += @('--fast', '--compact') }
+            try {
+                $refreshed = & $entry @snapshotArgs | ConvertFrom-Json -ErrorAction Stop
+                if ($refreshed.ok) {
+                    $reply.state = $refreshed.state
+                    $after = Get-Content -LiteralPath $plan.observation_file -Raw | ConvertFrom-Json
+                    if ($null -ne $after.digest -and $null -ne $observation.digest) {
+                        $reply.screen_changed = $after.digest -ne $observation.digest
                     }
-                }
+                } else { $reply.refresh_error = $refreshed.error }
+            } catch {
+                $reply.refresh_error = @{code='refresh_failed'; message=$_.Exception.Message}
             }
         }
-        & $python -B -E -X utf8 $entry @args
-        $acuExitCode = $LASTEXITCODE
+        $reply | ConvertTo-Json -Compress -Depth 25
+        exit 0
+    } catch {
+        $message = $_.Exception.GetBaseException().Message
+        $code = if ($message -cmatch '^[a-z_]+$') { $message } else { 'desktop_input_failed' }
+        @{ok=$false; error=@{code=$code; message=$message}} | ConvertTo-Json -Compress
+        exit 1
     }
-} catch {
-    @{ok=$false; error=@{code='host_scheduler_unavailable'; message=$_.Exception.Message}} | ConvertTo-Json -Compress
-} finally {
-    $env:ACU_HOME = $acuPreviousHome
 }
-exit $acuExitCode
+if ($args.Count -gt 0 -and $args[0] -ceq 'batch' -and (Test-Path -LiteralPath $pointerLibrary -PathType Leaf)) {
+    & $entry @args --auto-pointer
+    exit $LASTEXITCODE
+}
+& $entry @args
+exit $LASTEXITCODE

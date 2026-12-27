@@ -1,6 +1,0 @@
-interface:
-  display_name: "Agent Computer Use"
-  short_description: "Observe and operate local Windows desktop apps"
-  icon_small: "./assets/agent-computer-use.png"
-  icon_large: "./assets/agent-computer-use.png"
-  brand_color: "#339CFF"

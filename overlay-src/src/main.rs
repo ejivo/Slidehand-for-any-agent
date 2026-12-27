@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod cursor;
+mod keyboard_hold;
 
 use std::{
     collections::HashMap,
@@ -209,6 +210,9 @@ unsafe fn run(args: &HashMap<OsString, OsString>) -> io::Result<()> {
     let stop = Path::new(parameter(args, "--stop-file")?);
     let cancel = Path::new(parameter(args, "--cancel-file")?);
     let ready = Path::new(parameter(args, "--ready-file")?);
+    let folder = ready
+        .parent()
+        .ok_or_else(|| io::Error::other("Missing session directory"))?;
     let owner = if let Some(pid) = args.get(&OsString::from("--owner-pid")) {
         let pid = pid
             .to_string_lossy()
@@ -254,14 +258,11 @@ unsafe fn run(args: &HashMap<OsString, OsString>) -> io::Result<()> {
     }
 
     if let Some(file) = args.get(&OsString::from("--cursor-file")) {
-        let directory = ready
-            .parent()
-            .ok_or_else(|| io::Error::other("Missing session directory"))?;
         let mut in_job = 0;
         if IsProcessInJob(GetCurrentProcess(), null_mut(), &mut in_job) == 0 || in_job != 0 {
-            fs::write(directory.join("cursor-skipped"), b"job-bound")?;
+            fs::write(folder.join("cursor-skipped"), b"job-bound")?;
         } else {
-            cursor::start(Path::new(file), directory)?;
+            cursor::start(Path::new(file), folder)?;
         }
     }
 
@@ -275,6 +276,7 @@ unsafe fn run(args: &HashMap<OsString, OsString>) -> io::Result<()> {
         fs::write(ready, b"ready")?;
         let mut message: MSG = mem::zeroed();
         let mut cancelled_at = None;
+        let mut key_check = std::time::Instant::now();
 
         loop {
             let result = GetMessageW(&mut message, null_mut(), 0, 0);
@@ -299,11 +301,16 @@ unsafe fn run(args: &HashMap<OsString, OsString>) -> io::Result<()> {
                     return Ok(());
                 }
             }
+            if message.message == WM_TIMER && key_check.elapsed().as_millis() >= 48 {
+                let _ = keyboard_hold::release_keys(folder, CANCELLED.load(Relaxed), false);
+                key_check = std::time::Instant::now();
+            }
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
     })();
     UnhookWindowsHookEx(hook);
+    let _ = keyboard_hold::release_keys(folder, true, true);
     result
 }
 

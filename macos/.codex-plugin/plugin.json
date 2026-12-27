@@ -1,0 +1,13 @@
+{
+  "name": "slidehand",
+  "version": "0.4.1",
+  "mcpServers": "./.mcp.json",
+  "description": "Observe and operate local macOS desktop apps.",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Slidehand",
+    "shortDescription": "Observe and operate local macOS desktop apps.",
+    "logo": "./assets/slidehand.png",
+    "composerIcon": "./assets/slidehand.png"
+  }
+}

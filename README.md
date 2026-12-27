@@ -1,62 +1,72 @@
-<p align="center">
-  <img src="assets/agent-computer-use.png" alt="Agent Computer Use" width="88">
-</p>
+<img src="assets/slidehand.png" alt="Slidehand" width="76">
 
-# Agent Computer Use for Windows
+# Slidehand
 
-**让 AI 智能体看懂 Windows 窗口，动手操作，再检查结果。**
+**One hand for any agent.**
 
-Agent Computer Use 是一款 Windows 桌面插件。接入能执行本地命令的智能体后，你可以用自然语言描述任务，让智能体通过窗口控件、截图和文字识别找到操作位置，再使用鼠标和键盘完成步骤。操作期间，桌面会显示控制提示。按实体键盘上的 **Esc** 即可取消当前会话。
+Slidehand 由 **[@zxiu210](https://github.com/zxiu210)** 主导开发，[@ejivo](https://github.com/ejivo) 参与协作并发布了早期的 Windows 版本。
 
-**0.3.5** · Windows 11 x64 · Python 3.10+ · [安装与命令手册](docs/USAGE.md) · [MIT + NO CLAUDE](LICENSE)
+通过 MCP 或本地命令，Agent 可以在 Windows 和 macOS 上读取窗口内容、操作键鼠，并检查执行结果。
 
-## 可以让智能体做什么
+[选择发行包](#041-发行包) · [接入 Agent](#接入-agent) · [数据和控制权](#数据和控制权)
 
-| 场景 | 示例任务 |
+## 第一次试用
+
+> 帮我看看 Windows 设置里当前显示的已安装应用。只列出看得见的名称和版本，不滚动，也不要点卸载。读完就退出。
+
+在 Windows 上打开「设置 → 应用 → 已安装的应用」，把上面这句话交给已接入 Slidehand 的 Agent。蓝框亮起时，Agent 正在控制桌面。任务结束后蓝框会消失，你也可以随时按 **Esc** 中止操作。
+
+在 Mac 上，可以打开「系统设置 → 通用 → 关于本机」，让 Agent 只读出 macOS 版本，忽略序列号和其他设备信息。
+
+## 0.4.1 发行包
+
+当前主分支是 0.4.1 源码。请先查看 [Releases](https://github.com/ejivo/Slidehand-for-any-agent/releases) 的版本号。若尚未发布 0.4.1，可按下方开发说明从源码构建。以下是各平台的构建产物。
+
+| 文件 | 适用场景 |
 | --- | --- |
-| 桌面应用 | 在当前窗口找到「项目名称」，填入「测试项目」并保存。看到「保存成功」后再告诉我。 |
-| 界面检查 | 打开设置页，读取当前选中的选项，遇到同名按钮先停下来让我确认。 |
-| 重复操作 | 按固定顺序填写字段，每一步都检查预期提示，遇到错误就停止并报告进度。 |
-| 游戏辅助 | 在允许自动化的游戏里，让智能体读取画面提示、选择菜单、操作角色，或帮你完成一段回合制对局。 |
+| `slidehand-0.4.1-win-x64.zip` | Windows x64 主程序，使用系统 OCR，无需安装 Python |
+| `slidehand-0.4.1-win-x64-gpu.zip` | 可选的 DirectML 模型和运行库，供同版 Windows 主程序交叉核对文字 |
+| `slidehand-0.4.1-macos-source.zip` | macOS 13 及以上版本，在 Mac 上编译，使用系统 Vision |
 
-游戏操作依赖客户端对截图和模拟输入的支持，也受智能体响应速度影响。请遵守相应游戏的使用规则。
+[Windows 操作手册](docs/windows.md) · [在 Mac 上编译和授权](macos/README.md) · [升级说明](docs/releases/0.4.1.md)
 
-## 工作方式
+## 先试一次本地识别
 
-1. **读取界面**。列出窗口，获取 Windows UI Automation 控件及窗口截图，也可以用本机 OCR 快速识别文字和按钮位置。
-2. **执行动作**。按控件编号或坐标定位目标，执行点击、长按、拖动、滚动、文字输入和快捷键操作。
-3. **检查结果**。刷新界面或等待指定文字出现。命令以 JSON 返回结果，智能体据此判断是否完成。
-4. **批量处理**。目标和步骤确定后，每批可执行最多 24 步。中途失败会停止并报告进度，已经完成的操作不会自动撤销。
-
-## 快速开始
-
-下载并解压本仓库，或使用 Git 克隆。打开包含 `plugin.json` 和 `cu.ps1` 的项目根目录。
+在 Windows 主包解压目录打开 PowerShell，运行以下命令。它只读取随包提供的测试图，不会截取桌面。
 
 ```powershell
-git clone https://github.com/ejivo/agent-computer-use-0.3.5-win-x64.git
-cd agent-computer-use-0.3.5-win-x64
-py -3 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r .\requirements.txt
-.\cu.ps1 doctor
-.\cu.ps1 windows
+.\cu.exe analyze --file .\assets\ocr-check.png
 ```
 
-在智能体宿主中导入并启用整个插件目录。宿主需要能执行 PowerShell 命令并访问当前交互桌面。本机文字识别需要相应的 Windows OCR 语言。
+![随包提供的 OCR 测试图](assets/ocr-check.png)
 
-需要跨命令维持后台会话时，请先阅读[会话配置与操作示例](docs/USAGE.md)。其中的 `host provision` 会为当前 Windows 账户注册按需启动的计划任务。
+这张图在开发机上读出了 `TEST 123`，文字中心位于图内 `[195, 75]`。结果里的 `buttons` 为空，`review_image` 为 `true`。这三个信息各有用途。Agent 可以直接回答图上写了什么，但不能据此断定那行字可以点击。
 
-## 使用提示
+## 接入 Agent
 
-- 控制会话会读取屏幕并向真实窗口发送输入。请先收起敏感信息，首次试用可从记事本等简单应用开始。
-- 运行状态默认保存在 `.acu-state`。会话结束时会清理临时截图，手动导出的图片需要自行管理。
-- 如需自行编译桌面提示条，参见[构建说明](docs/USAGE.md#构建提示条)。
+1. 解压对应平台的完整插件。macOS 先在解压目录运行 `sh verify.sh`。
+2. 通过宿主的插件入口导入含 `plugin.json` 的目录，确认插件栏里出现 **Slidehand**。插件会提供配套技能。
+3. 如果宿主只支持 MCP，选择标准输入输出模式。程序填 `cu.exe` 或 `bin/acu-mac` 的绝对路径，参数填 `["mcp"]`。同一宿主只需注册一次。
 
-## 贡献者
+连接成功后，Agent 可以调用四个工具。仅连接或列出工具不会启动桌面控制。
 
-[@zxiu210](https://github.com/zxiu210) · [@xj910210](https://github.com/xj910210)
+| 工具 | 什么时候用 |
+| --- | --- |
+| `acu_session` | 开始任务、查看状态，或在任务结束时退出 |
+| `acu_windows` | 找到目标应用的窗口 ID，区分同名窗口 |
+| `acu_snapshot` | 读窗口里的文字和控件，需要时查看原图 |
+| `acu_batch` | 将确定的步骤交给本机执行，例如展开详情后检查是否出现「收起详情」 |
 
-## License
+## 数据和控制权
 
-**[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)**
+文字识别在本机完成。宿主可能把窗口标题、识别文本或截图传给模型，具体取决于它的配置。第一次试用建议选择不含敏感信息的窗口。
 
-本项目按上述许可公开源码。具体授权范围与排除条款见 [LICENSE 第 2 节](LICENSE)。第三方组件沿用各自的许可，详见[第三方声明](THIRD_PARTY_NOTICES.md)和[许可文件](licenses/)。
+点击后如果没有看到预期变化，让 Agent 重新查看窗口。尤其是发送、付款或删除操作，先确认上一步是否已经生效，避免重复执行。
+
+## 开发
+
+Windows 使用 Rust、PowerShell 和 C#，macOS 使用 Swift。构建 Windows 发行包前，请按[构建说明](docs/windows.md#构建原生程序)准备覆盖层和独显依赖。第三方组件的授权信息见[许可说明](THIRD_PARTY_NOTICES.md)。
+
+## 贡献与许可
+
+感谢 [@xj910210](https://github.com/xj910210) 对项目的贡献。项目采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)，使用前请阅读第 2 节的排除条款。
