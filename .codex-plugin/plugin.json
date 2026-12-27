@@ -1,0 +1,12 @@
+{
+  "name": "agent-computer-use",
+  "version": "0.3.5",
+  "description": "Observe and operate local Windows desktop apps.",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Agent Computer Use",
+    "shortDescription": "Observe and operate local Windows desktop apps.",
+    "logo": "./assets/agent-computer-use.png",
+    "composerIcon": "./assets/agent-computer-use.png"
+  }
+}
