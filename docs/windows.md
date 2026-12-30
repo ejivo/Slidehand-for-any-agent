@@ -1,6 +1,10 @@
+<img src="../assets/slidehand.png" alt="Slidehand" width="64">
+
 # Slidehand · Windows 操作手册
 
 **主要开发者** [@zxiu210](https://github.com/zxiu210) · **项目协作** [@ejivo](https://github.com/ejivo)
+
+![Slidehand Windows 蓝色覆盖层与窗口坐标观察预览](assets/windows-overlay-preview.jpg)
 
 解压 `slidehand-0.4.2-win-x64.zip` 后，先用 PowerShell 在插件根目录运行下面两条命令。它们不启动桌面控制，也无需安装 GPU 包。
 
@@ -14,6 +18,8 @@
 从 Agent Computer Use 升级时，先结束旧会话并停用旧插件。在新的目录导入 Slidehand。手动注册 MCP 时可以保留原服务别名并更新程序路径。若任务使用独立宿主，切换目录后重新执行 `.\cu.ps1 host provision`。
 
 ## 0.4.2 的 MCP 接入
+
+![Slidehand Windows 原生架构示意图](assets/windows-architecture.jpg)
 
 将整个 ZIP 解压后作为插件导入。通用插件读取根目录 mcp.json，旧版 Codex 插件读取 .mcp.json。同一个宿主只需注册一次。手动配置时用 cu.exe 的绝对路径作为 command，参数为 `["mcp"]`，传输方式为 stdio。无需开放网络端口。只支持命令行的 Agent 继续用 cu.ps1。
 
@@ -31,6 +37,8 @@ MCP 连接支持多次调用。初始化和列举工具均不会启动覆盖层�
 expect-text 和 click-label 在等待时监听目标进程的可访问性事件，收到通知后重新识别。没有事件时约每 100 毫秒复查一次，另计识别耗时。
 
 ## Agent 接入
+
+![Windows 解压、自检与可选独显配置三步流程](assets/windows-quickstart-setup.jpg)
 
 解压 Windows x64 包后，在根目录执行 `.\cu.exe gpu-probe`。这一步不启动桌面会话。仅当 `ask_user` 为 true 时，询问是否启用额外的本地独显识别，告知用户显存占用和首次加载开销。未同意则保留 WinRT。明确拒绝时执行 `.\cu.exe config set --gpu-ocr off`。
 

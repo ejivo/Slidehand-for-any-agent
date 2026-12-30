@@ -1,12 +1,34 @@
+<img src="assets/slidehand.png" alt="Slidehand" width="64">
+
 # Slidehand for macOS
 
 **One hand for any agent.**
 
 **主要开发者** [@zxiu210](https://github.com/zxiu210) · **项目协作** [@ejivo](https://github.com/ejivo)
 
+[核心特性与架构](#核心特性与架构) · [Agent 接入](#agent-接入) · [在 Mac 上编译与授权](#在-mac-上编译) · [MCP 接入](#mcp-接入) · [会话与观察](#会话与观察) · [鼠标、键盘与控件](#鼠标键盘与控件) · [批处理](#批处理) · [常见问题](#常见问题)
+
 从 Agent Computer Use 切换时，先结束旧会话并停用旧插件，再按下文导入 Slidehand。插件、技能和默认 MCP 服务名均为 `slidehand`。手动配置可保留原服务别名，更新程序路径即可。`bin/acu-mac` 和四个 `acu_*` 工具名保持不变。
 
 0.4.2 macOS 原生源码版。通过 AppKit、Core Graphics、Accessibility 和 Vision 实现桌面会话、蓝色覆盖层、截图和本地 OCR、鼠标键盘、辅助功能控件以及批处理。支持 MCP 标准输入输出和 CLI。
+
+![Slidehand macOS 蓝色覆盖层与窗口坐标观察预览](../docs/assets/macos-overlay-preview.jpg)
+
+## 核心特性与架构
+
+- **原生零外部依赖**：使用 Swift 5 与 macOS 系统框架编译为单个可执行文件 `bin/acu-mac`，无需 Python 环境，也无需下载第三方 OCR 模型或 GPU 扩展包。
+- **双模式 Apple Vision 本地 OCR**：默认在本机运行快速识别；执行 `--find`、`expect-text` 或稀疏画面仅命中 0–1 行时，自动在同一张截图上以高精度模式复核，支持连续观察的 `--delta` 差量输出与 `--local-ocr` 局部复用。
+- **辅助功能控件 + 窗口坐标双路径**：既可通过 `Accessibility` 直接读写控件值（`set-value`）、触发动作（`perform`）和列表多选（`select`），也可基于窗口左上角逻辑点坐标执行点击、长按、拖拽、滚动和键入。
+- **可见且可中断的控制边界**：会话激活期间由当前用户的 GUI `launchd` 独立维护蓝色屏幕边框与顶部提示条，按实体键盘 **Esc** 即可随时中止控制并自动释放仍按住的修饰键；空闲 10 分钟自动退出。
+
+![Slidehand macOS 原生架构示意图](../docs/assets/macos-architecture.jpg)
+
+| 运行条件 | 说明 |
+| --- | --- |
+| 操作系统 | macOS 13（Ventura）或更新版本 |
+| 芯片架构 | Apple Silicon（M 系列统一内存）与受支持的 Intel Mac |
+| 构建依赖 | Xcode Command Line Tools（`xcode-select --install`） |
+| 隐私权限 | 辅助功能、屏幕与系统音频录制、输入监控（共 3 项） |
 
 ## Agent 接入
 
@@ -27,6 +49,23 @@ xcrun swiftc -swift-version 5 -O -framework AppKit -framework ApplicationService
 ```
 
 在「系统设置 → 隐私与安全性」授予负责运行命令的程序「辅助功能」「屏幕与系统音频录制」和「输入监控」权限。优先为编译后的 `acu-mac` 授权，因为会话覆盖层由当前用户的 GUI `launchd` 单独启动。保持可执行文件路径稳定。工具重新编译或移到别处后，可用 `doctor` 检查权限。
+
+![macOS 编译与隐私授权三步流程](../docs/assets/macos-permissions-setup.jpg)
+
+### 隐私权限说明与检查
+
+| 权限项（系统设置 → 隐私与安全性） | 用途 | 建议授权对象 |
+| --- | --- | --- |
+| **辅助功能（Accessibility）** | 启动会话、提升窗口焦点、读取与操作 AX 控件、发送键鼠事件 | `bin/acu-mac` 与宿主应用 |
+| **屏幕与系统音频录制** | 截取目标窗口画面并送入本地 Apple Vision OCR | `bin/acu-mac` 与宿主应用 |
+| **输入监控（Input Monitoring）** | 在独立覆盖层进程中监听实体 **Esc** 中止键 | `bin/acu-mac` 与宿主应用 |
+
+- 运行 `./bin/acu-mac doctor` 返回如下 JSON 且三项均为 `true` 即表示就绪：
+  ```json
+  {"accessibility":true,"input_monitoring":true,"ok":true,"platform":"macOS","screen_recording":true,"version":"0.4.2"}
+  ```
+- 如果在文件选择器中看不到隐藏目录（如 `~/.gemini`、`~/.codex`），可在弹窗按 `Cmd + Shift + G` 输入 `bin` **文件夹路径**后选中 `acu-mac`，或在访达中直接将 `acu-mac` 拖入系统设置的权限列表。
+- 首次勾选「屏幕与系统音频录制」或「输入监控」后，请按 `Cmd + Q` 完全退出并重新打开宿主应用，使 macOS TCC 权限生效。
 
 Agent 使用已安装插件中的绝对路径调用 `bin/acu-mac`。
 
@@ -138,4 +177,10 @@ Agent 使用已安装插件中的绝对路径调用 `bin/acu-mac`。
 ```
 
 `expect-text` 按 OCR 整条文字匹配，默认等待 1500 毫秒。确定哪些坐标或控件适合连续执行后再加入批次。Agent 在任务结束、出错或用户取消时运行 `session stop` 清理。
+
+## 常见问题
+
+- **`doctor` 显示三项权限仍为 `false`**：检查列表中是否同时添加了宿主应用（例如 Terminal / Codex / Antigravity）与当前实际路径下的 `bin/acu-mac`；若此前在其他目录编译过同名 `acu-mac`，可在系统设置列表右键条目选择「在访达中显示」核对路径，必要时移除旧条目后重新添加并重启宿主。
+- **启动会话时返回 `session_in_use`**：说明已有其他客户端持有当前桌面会话。先用 `acu_session({"action":"status"})` 或 `./bin/acu-mac session status` 检查归属，避免强行接管其他正在运行的任务。
+- **Retina 屏幕截图与点击坐标偏差**：`acu_snapshot` 返回的 `buttons` / `text` 坐标均已换算为以窗口左上角为原点的 macOS 逻辑点，直接传入 `click` 即可；仅当手工从 2x PNG 图片像素测量坐标时，才需要乘以 `window_size / screenshot_size`。
 
