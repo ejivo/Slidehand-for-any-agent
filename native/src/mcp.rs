@@ -8,13 +8,13 @@ const LIMIT: usize = 1_048_576;
 const IDLE: Duration = Duration::from_secs(600);
 fn tools() -> V {
     json!({"tools":[
-        {"name":"acu_session","description":"Start desktop control for an authorized task. Stop when done. Status does not start control.",
-         "inputSchema":{"type":"object","properties":{"action":{"enum":["start","status","stop"],"type":"string"}},"required":["action"],"additionalProperties":false}},
+        {"name":"acu_session","description":"Start authorized control. Stop when done. On user_cancelled or paused stop the entire task and wait. Only after a new explicit user instruction use resume to clear the pause, then start a fresh session.",
+         "inputSchema":{"type":"object","properties":{"action":{"enum":["start","status","stop","resume"],"type":"string"}},"required":["action"],"additionalProperties":false}},
         {"name":"acu_windows","description":"List windows in the current control session.",
          "inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
         {"name":"acu_snapshot","description":"Use OCR rows first. Use find for labels, controls for UI Automation, delta for changes. Request include_image only for visual or unresolved targets. Coordinates are screenshot pixels.",
          "inputSchema":{"type":"object","properties":{"window":{"type":"integer","minimum":1},"activate":{"type":"boolean"},"controls":{"type":"boolean"},"find":{"type":"string","minLength":1},"delta":{"type":"boolean"},"base_id":{"type":"string"},"local_ocr":{"type":"boolean"},"include_image":{"type":"boolean"}},"additionalProperties":false}},
-        {"name":"acu_batch","description":"Run 1 to 24 desktop CLI argument arrays in order. Each value is a string. Use snapshot, expect-text, click-label, click, move, scroll, hold, drag, type, key, key-down, key-up, select, perform, set-value. Stops on failure. Returns last result.",
+        {"name":"acu_batch","description":"Run 1 to 24 desktop CLI argument arrays in order. Each value is a string. Use snapshot, expect-text, click-label, click, move, scroll, hold, drag, type, key, key-down, key-up, select, perform, set-value. Inputs are spaced at least 1 s apart except same-field typing and key releases. For slow windows add --action-gap-ms 1000..5000 to the next input. Check required results with expect-text. Stops on failure. Returns last result.",
          "inputSchema":{"type":"object","properties":{"steps":{"type":"array","minItems":1,"maxItems":24,"items":{"type":"array","minItems":1,"items":{"type":"string"}}}},"required":["steps"],"additionalProperties":false}}
     ]})
 }
@@ -24,7 +24,7 @@ fn argv(name: &str, p: &V) -> R<Vec<String>> {
     match name {
         "acu_session" if fields.len() == 1 => {
             let action = p["action"].as_str().ok_or("invalid_action")?;
-            if !matches!(action, "start" | "status" | "stop") {
+            if !matches!(action, "start" | "status" | "stop" | "resume") {
                 return err("invalid_action");
             }
             out.extend(["session".into(), action.into()]);
@@ -87,7 +87,59 @@ fn argv(name: &str, p: &V) -> R<Vec<String>> {
     Ok(out)
 }
 
+fn send(v: &V) -> io::Result<()> {
+    let mut output = io::stdout().lock();
+    writeln!(output, "{v}")?;
+    output.flush()
+}
+
+// Independent of stdin and blocking UIA/OCR calls. Only watch the owning session.
+struct EscapeWatch {
+    stop: mpsc::Sender<()>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+impl EscapeWatch {
+    fn new(dir: PathBuf, home: PathBuf, session: V) -> Self {
+        let (stop, rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let cancel = dir.join("cancel");
+            let saved = home.join("esc-paused");
+            loop {
+                if (cancel.exists()
+                    && read(&dir.join("session.json")).is_ok_and(|v| v["session_id"] == session))
+                    || (saved.exists() && read(&saved).is_ok_and(|v| v == session))
+                {
+                    let _ = send(&json!({"jsonrpc":"2.0","method":"notifications/message",
+                        "params":{"level":"emergency","logger":"slidehand","data":{
+                            "code":"user_cancelled","source":"physical_esc","paused":true,
+                            "retryable":false,"message":PAUSE_MESSAGE}}}));
+                    break;
+                }
+                if !matches!(
+                    rx.recv_timeout(Duration::from_millis(20)),
+                    Err(mpsc::RecvTimeoutError::Timeout)
+                ) {
+                    break;
+                }
+            }
+        });
+        Self {
+            stop,
+            worker: Some(worker),
+        }
+    }
+}
+impl Drop for EscapeWatch {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
 struct Connection {
+    watch: Option<EscapeWatch>,
     owner: String,
     initialized: bool,
     active: bool,
@@ -97,6 +149,7 @@ impl Connection {
     fn new() -> Self {
         Self {
             owner: format!("{}-{}", std::process::id(), now()),
+            watch: None,
             initialized: false,
             active: false,
             last: Instant::now(),
@@ -104,30 +157,40 @@ impl Connection {
     }
     fn call(&mut self, name: &str, params: &V) -> R<V> {
         let mut args = argv(name, params)?;
+        let mut app = App::new()?;
+        let a = Args::parse(&args)?;
+        app.check_pause(&a)?;
         if !self.active && name != "acu_session" {
             return err("no_active_session");
         }
         if !self.active && name == "acu_session" && params["action"] == "stop" {
-            return Ok(json!({"session":{"active":false}}));
+            return Ok(json!({"ok":true,"session":{"active":false,"paused":app.paused()}}));
         }
         args.push(format!("--mcp-owner={}", self.owner));
         let a = Args::parse(&args)?;
-        let mut app = App::new()?;
         if name == "acu_windows" {
             app.check_owner(&self.owner, &a)?;
             app.require()?;
         }
-        let mut value = app.route(&args, &a)?;
+        let mut value = app.route_checked(&args, &a)?;
         if value["ok"] != false {
             if name == "acu_session" {
                 match a.op.as_str() {
                     "start" => {
+                        if !self.active {
+                            self.watch = Some(EscapeWatch::new(
+                                app.dir,
+                                app.home,
+                                value["session"]["session_id"].clone(),
+                            ));
+                        }
                         self.active = true;
                         if let Some(m) = value["session"].as_object_mut() {
                             m.remove("mcp_owner");
                         }
                     }
-                    "stop" => {
+                    "stop" | "resume" => {
+                        self.watch = None;
                         self.active = false;
                         access::close();
                         vision::close();
@@ -144,6 +207,7 @@ impl Connection {
     fn cleanup(&mut self) {
         if self.active {
             let _ = self.call("acu_session", &json!({"action":"stop"}));
+            self.watch = None;
             self.active = false;
             access::close();
             vision::close();
@@ -173,10 +237,18 @@ impl Connection {
                     None => return fail(-32602, "Missing protocolVersion"),
                 };
                 self.initialized = true;
-                json!({"protocolVersion":protocol,"capabilities":{"tools":{}},"serverInfo":{"name":"slidehand","version":env!("CARGO_PKG_VERSION")}})
+                json!({"protocolVersion":protocol,"capabilities":{"tools":{},"logging":{}},"serverInfo":{"name":"slidehand","version":env!("CARGO_PKG_VERSION")}})
             }
             "ping" => json!({}),
             _ if !self.initialized => return fail(-32002, "Initialize first"),
+            "logging/setLevel" => match params["level"].as_str() {
+                // Only emergency messages are emitted, at every valid threshold.
+                Some(
+                    "debug" | "info" | "notice" | "warning" | "error" | "critical" | "alert"
+                    | "emergency",
+                ) => json!({}),
+                _ => return fail(-32602, "Invalid logging level"),
+            },
             "tools/list" => tools(),
             "tools/call" => {
                 let Some(name) = params["name"].as_str() else {
@@ -225,7 +297,6 @@ pub fn serve() -> R<()> {
         }
     });
     let mut conn = Connection::new();
-    let mut output = io::stdout().lock();
     loop {
         let wait = if conn.active {
             IDLE.saturating_sub(conn.last.elapsed())
@@ -236,10 +307,22 @@ pub fn serve() -> R<()> {
             conn.cleanup();
             continue;
         }
-        let line = match rx.recv_timeout(wait) {
+        let timeout = if conn.active {
+            wait.min(Duration::from_millis(100))
+        } else {
+            wait
+        };
+        let line = match rx.recv_timeout(timeout) {
             Ok(line) => line,
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                conn.cleanup();
+                if conn
+                    .watch
+                    .as_ref()
+                    .and_then(|w| w.worker.as_ref())
+                    .is_some_and(|w| w.is_finished())
+                {
+                    conn.cleanup();
+                }
                 continue;
             }
             Err(_) => break,
@@ -251,8 +334,7 @@ pub fn serve() -> R<()> {
             ),
         };
         if let Some(reply) = reply {
-            writeln!(output, "{reply}")?;
-            output.flush()?;
+            send(&reply)?;
         }
     }
     Ok(())

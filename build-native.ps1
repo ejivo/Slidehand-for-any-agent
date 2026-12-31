@@ -36,6 +36,9 @@ foreach ($file in $common) {
     $mac[$file] = "$base/macos/$file"
 }
 $win['README.md'] = "$base/docs/windows.md"
+foreach ($image in @('windows-overlay-preview.jpg','windows-architecture.jpg','windows-quickstart-setup.jpg')) {
+    $win["assets/$image"] = "$base/docs/assets/$image"
+}
 if (!$MacOnly) { Add-SkillGuides $base $win }
 if (!$WindowsOnly) {
     Add-SkillGuides "$base/macos" $mac
@@ -84,6 +87,8 @@ if ($LASTEXITCODE) { throw 'Batch input helper build failed' }
 Copy-Item -LiteralPath "$base/native/target/release/cu.exe" -Destination "$base/cu.exe" -Force
 Copy-Item -LiteralPath "$base/native/target/release/cu-host.exe" -Destination "$base/bin/cu-host.exe" -Force
 if ((& "$base/cu.exe" doctor | ConvertFrom-Json).version -ne $version) { throw 'version mismatch' }
+$win['README.md'] = "$base/native/target/windows-package-readme.md"
+[IO.File]::WriteAllText($win['README.md'], [IO.File]::ReadAllText("$base/docs/windows.md").Replace('../assets/slidehand.png','assets/slidehand.png'))
 Write-PluginArchive 'win-x64-gpu' $gpu $version
 Write-PluginArchive 'win-x64' $win $version
 if (!$WindowsOnly) { Write-PluginArchive 'macos-source' $mac $macVersion }

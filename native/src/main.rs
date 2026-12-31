@@ -24,6 +24,7 @@ mod ipc;
 #[path = "../../overlay-src/src/keyboard_hold.rs"]
 mod keyboard_hold;
 mod mcp;
+mod pacing;
 mod session;
 mod vision;
 type R<T> = Result<T, Box<dyn std::error::Error>>;
@@ -77,7 +78,11 @@ fn lock(p: &Path) -> R<fs::File> {
     f.try_lock().map_err(|_| "busy")?;
     Ok(f)
 }
+const PAUSE_MESSAGE: &str = "The user pressed physical Esc. Stop all work on this task now, including other tools. Do not retry or restart. Wait for a new user instruction.";
 fn error(e: &(dyn std::error::Error + 'static)) -> V {
+    if e.to_string() == "user_cancelled" {
+        return json!({"ok":false,"paused":true,"error":{"code":"user_cancelled","source":"physical_esc","retryable":false,"message":PAUSE_MESSAGE}});
+    }
     if let Some(detail) = e.downcast_ref::<CommandError>() {
         return json!({"ok":false,"error":{"code":detail.code,"message":detail.message}});
     }
@@ -208,6 +213,7 @@ struct App {
     home: PathBuf,
     dir: PathBuf,
     cfg: V,
+    continuing_editor: Option<V>,
     end: Option<Instant>,
 }
 impl App {
@@ -222,6 +228,7 @@ impl App {
             .unwrap_or_else(|| root.join(".acu-state"));
         let mut cfg = json!({"agent_name":"Agent","overlay":true,"edge_glow":true,"edge_glow_opacity":0.55,"replace_system_cursor":false,"cursor_icon":null,"accent_color":"#339CFF","title_template":"{name} 正在使用你的电脑","cancel_text":"按 Esc 取消","gpu_ocr":"ask","uia_enabled":true,"uia_max_depth":10,"uia_max_nodes":400});
         cfg["capture_overlay"] = json!(false);
+        cfg["action_gap_ms"] = json!(pacing::MIN_MS);
         let file = home.join("config.json");
         if file.exists() {
             let c = read(&file)?;
@@ -235,6 +242,7 @@ impl App {
             dir: home.join("rust-session"),
             home,
             cfg,
+            continuing_editor: None,
             end: None,
         })
     }
@@ -259,6 +267,7 @@ impl App {
             let _ = fs::write(self.dir.join("stop"), []);
         }
         let _lock = lock(&self.home.join("rust.lock"))?;
+        self.check_pause(a)?;
         if let Some(owner) = a.get("mcp-owner") {
             self.check_owner(owner, a)?;
         }
@@ -269,6 +278,7 @@ impl App {
                         let key = k.replace('-', "_");
                         let item = self.cfg.get_mut(&key).ok_or("invalid_option")?;
                         *item = match key.as_str() {
+                            "action_gap_ms" => json!(pacing::parse_gap(v)?),
                             "gpu_ocr" => {
                                 match v.as_str() {
                                     "on" => gpu::check(&self.root)?,
@@ -309,7 +319,10 @@ impl App {
             }
             "session" => self.session(a),
             "batch" => self.batch(a),
-            _ => self.execute(a),
+            _ => {
+                self.before_step(a)?;
+                self.execute(a)
+            }
         }
     }
     fn batch(&mut self, a: &Args) -> R<V> {
@@ -333,6 +346,7 @@ impl App {
             .map(|row| Args::parse(row))
             .collect::<R<Vec<_>>>()?;
         for s in &mut steps {
+            self.action_gap(s)?;
             if a.has("auto-pointer") && matches!(s.cmd.as_str(), "click" | "scroll" | "click-label")
             {
                 s.v.insert("auto-pointer".into(), "true".into());
@@ -372,6 +386,8 @@ impl App {
         let mut last = V::Null;
         for (i, s) in steps.iter().enumerate() {
             let step = (|| -> R<V> {
+                // Check conditions against the settled window, before resolving the target.
+                self.before_step(s)?;
                 if let Some(label) = s.get("if-text") {
                     let mut probe = Args {
                         cmd: "expect-text".into(),
@@ -434,7 +450,11 @@ impl App {
         self.require()?;
         match a.cmd.as_str() {
             "state" | "snapshot" => self.observe(a),
-            "launch" => self.launch(a),
+            "launch" => {
+                let result = self.launch(a)?;
+                self.mark_action()?;
+                Ok(result)
+            }
             "click-label" | "expect-text" => self.wait_label(a),
             _ => self.act(a),
         }
@@ -468,7 +488,8 @@ fn main() {
                     env::set_var("ACU_HOME", path);
                 }
             }
-            App::new()?.route(&args, &a)
+            let mut app = App::new()?;
+            app.route_checked(&args, &a)
         })
         .unwrap_or_else(|e| error(&*e));
     if v.get("ok").is_none() {

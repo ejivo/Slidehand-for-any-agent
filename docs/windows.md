@@ -6,18 +6,24 @@
 
 ![Slidehand Windows 蓝色覆盖层与窗口坐标观察预览](assets/windows-overlay-preview.jpg)
 
-解压 `slidehand-0.4.2-win-x64.zip` 后，先用 PowerShell 在插件根目录运行下面两条命令。它们不启动桌面控制，也无需安装 GPU 包。
+解压 `slidehand-0.4.3-win-x64.zip` 后，先用 PowerShell 在插件根目录运行下面两条命令。它们不启动桌面控制，也无需安装 GPU 包。
 
 ```powershell
 .\cu.exe doctor
 .\cu.exe analyze --file .\assets\ocr-check.png
 ```
 
-检查版本是否为 0.4.2，再看 `vision.text` 中是否出现 `TEST 123`。若文字为空，检查 Windows 的英语 OCR 语言组件。测试图只验证文字识别，无法证明桌面输入权限或独显加速可用。
+检查版本是否为 0.4.3，再看 `vision.text` 中是否出现 `TEST 123`。若文字为空，检查 Windows 的英语 OCR 语言组件。测试图只验证文字识别，无法证明桌面输入权限或独显加速可用。
 
 从 Agent Computer Use 升级时，先结束旧会话并停用旧插件。在新的目录导入 Slidehand。手动注册 MCP 时可以保留原服务别名并更新程序路径。若任务使用独立宿主，切换目录后重新执行 `.\cu.ps1 host provision`。
 
-## 0.4.2 的 MCP 接入
+## 0.4.3 的 MCP 接入
+
+用户按下实体 Esc 后，Slidehand 中止桌面操作，阻止自动重启，并通过 MCP 的 `notifications/message` 通知宿主。请将 `params.logger=slidehand` 且 `params.data.code=user_cancelled` 的事件接到宿主的停止当前任务接口，取消剩余工具调用并回到待命。宿主只记录日志时无法强制中断模型推理，后续桌面调用会返回不可重试的 `user_cancelled`。CLI 通过命令结果传递取消状态。
+
+仅在用户明确要求继续或发起新桌面任务后，用 `session status` 检查 `session.paused`。暂停时调用 `session resume` 或 `acu_session` 的 `{"action":"resume"}` 解除暂停，再重新启动会话、观察窗口。停止、重连和普通启动都不会清除暂停。
+
+同一输入框可连续发送多条 `type --text` 纯文本。Windows 确认两次输入的焦点都在同一个非密码 Edit 控件时，自动跳过动作间隔。切换输入框、无法确认焦点、包含换行或制表符、单独按回车以及显式指定 `--action-gap-ms` 时均保留间隔。
 
 ![Slidehand Windows 原生架构示意图](assets/windows-architecture.jpg)
 
@@ -117,6 +123,10 @@ CLI 返回 UTF-8 JSON。`snapshot --save-screenshot <路径.png>` 可把截图�
 ### 批量执行固定步骤
 
 `batch --file <路径.json>` 在当前会话里执行一组桌面命令。每步是一个 CLI 参数数组。支持截图、检查文字、鼠标和键盘动作以及 UI Automation 操作。可以先取快照，再把已确定的窗口和坐标写进批次。
+
+同一会话内，连续输入默认至少间隔 1 秒，适用于 CLI、MCP 和批次。首个动作立即执行。执行器从上个动作完成时计时，扣除已过去的时间。截图、OCR 和释放按键无需等待。双击、拖动和一次键入内部的节奏保持原样。批次的 60 秒执行预算另计强制等待时间。
+
+慢窗口可在下一步加 `--action-gap-ms 3000`，或运行 `.\cu.exe config set --action-gap-ms 2000` 持久设置最小间隔。两者取较大值，均只接受 1000 到 5000 的整数毫秒数。用 `.\cu.exe config set --action-gap-ms 1000` 恢复默认。若下一步依赖加载结果，请先用 `expect-text --window 123 --text "完成" --wait-ms 5000` 验证目标，布局变化后重新定位。
 
 ```json
 [

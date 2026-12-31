@@ -4,7 +4,7 @@ Read the returned error code and the latest state. A successful input response m
 
 | Signal | Next action |
 |---|---|
-| Physical Esc or `user_cancelled` | Stop input, close only your own session and wait for the user to resume. |
+| Physical Esc, `paused:true` or `user_cancelled` | Stop the entire task, including other tools. No retries. Wait for an explicit new instruction before [resuming](./session.skill.md). |
 | `session_in_use` or a busy command lock | Leave the existing owner in control. Check `acu_session` with `{"action":"status"}`. |
 | `no_active_session` or session stopped | Check for cancellation. Restart only for an ongoing authorized task. Observe again. |
 | `desktop_locked` or an OS permission prompt | Stop desktop input. Leave unlocking and permission changes to the user. |

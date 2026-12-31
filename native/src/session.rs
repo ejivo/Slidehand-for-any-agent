@@ -56,6 +56,20 @@ fn spawn(cmd: &mut Command, flags: u32) -> R<(std::process::Child, &'static str)
     ))
 }
 impl App {
+    pub fn paused(&self) -> bool {
+        self.dir.join("cancel").exists() || self.home.join("esc-paused").exists()
+    }
+
+    pub fn check_pause(&self, a: &Args) -> R<()> {
+        if !matches!(a.cmd.as_str(), "host" | "config" | "doctor" | "gpu-probe")
+            && !(a.cmd == "session" && matches!(a.op.as_str(), "status" | "stop" | "resume"))
+            && self.paused()
+        {
+            return err("user_cancelled");
+        }
+        Ok(())
+    }
+
     pub fn overlay(&self) -> PathBuf {
         self.root.join("bin/cu-overlay.exe")
     }
@@ -64,7 +78,7 @@ impl App {
     }
     pub fn check_owner(&self, owner: &str, a: &Args) -> R<()> {
         let session = self.record();
-        if a.cmd == "session" && a.op == "status" {
+        if a.cmd == "session" && matches!(a.op.as_str(), "status" | "resume") {
             return Ok(());
         }
         if a.cmd == "session" && a.op == "start" && !alive(&session) {
@@ -112,6 +126,9 @@ impl App {
         if alive(&v) {
             return err("stop_timeout");
         }
+        if self.dir.join("cancel").exists() {
+            write(&self.home.join("esc-paused"), &v["session_id"])?;
+        }
         if self.dir.join("keyboard.lock").exists() {
             crate::keyboard_hold::release_keys(&self.dir, true, true)?;
         }
@@ -138,13 +155,29 @@ impl App {
         let v = self.record();
         match a.op.as_str() {
             "status" => {
+                if self.paused() {
+                    return Ok(
+                        json!({"session":{"active":false,"paused":true,"reason":"user_cancelled","source":"physical_esc","retryable":false,"message":PAUSE_MESSAGE}}),
+                    );
+                }
                 return Ok(
                     json!({"session":{"active":alive(&v)&&!self.dir.join("cancel").exists(),"overlay_pid":v["pid"]}}),
-                )
+                );
+            }
+            "resume" => {
+                if !self.paused() {
+                    return err("not_paused");
+                }
+                if alive(&v) && !self.dir.join("cancel").exists() {
+                    return err("session_in_use");
+                }
+                self.stop()?;
+                fs::remove_file(self.home.join("esc-paused"))?;
+                return Ok(json!({"session":{"active":false,"paused":false}}));
             }
             "stop" => {
                 self.stop()?;
-                return Ok(json!({"session":{"active":false}}));
+                return Ok(json!({"session":{"active":false,"paused":self.paused()}}));
             }
             "start" => (),
             _ => return err("invalid_operation"),
@@ -156,6 +189,7 @@ impl App {
             return Ok(json!({"session":v}));
         }
         self.stop()?;
+        self.check_pause(a)?;
         fs::create_dir(&self.dir)?;
         let mut c = Command::new(self.overlay());
         for m in ["stop", "cancel", "ready", "error"] {
@@ -292,7 +326,26 @@ impl App {
             _ => err("invalid_operation"),
         }
     }
-    pub fn route(&mut self, args: &[String], a: &Args) -> R<V> {
+    pub fn route_checked(&mut self, args: &[String], a: &Args) -> R<V> {
+        let result = self.route(args, a);
+        if let Err(e) = self.check_pause(a) {
+            let mut cancelled = error(&*e);
+            if let Some(batch) = result.as_ref().ok().and_then(|v| v.get("batch")) {
+                let mut info = batch.clone();
+                if let Some(fields) = info.as_object_mut() {
+                    fields.remove("final");
+                }
+                cancelled["batch"] = info;
+            }
+            return Ok(cancelled);
+        }
+        result
+    }
+    fn route(&mut self, args: &[String], a: &Args) -> R<V> {
+        self.check_pause(a)?;
+        if a.cmd == "session" && (a.op == "resume" || (self.paused() && a.op == "status")) {
+            return self.run(a);
+        }
         if matches!(
             a.cmd.as_str(),
             "host" | "doctor" | "gpu-probe" | "windows" | "apps" | "analyze"

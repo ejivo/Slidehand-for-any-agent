@@ -5,9 +5,11 @@ description: Observe and operate Windows desktop apps through MCP or the local C
 
 # Slidehand for Windows
 
+Physical Esc, a Slidehand cancellation notification, `user_cancelled` or `paused:true` ends the entire current task. Stop all work, including other tools. Do not retry, switch methods or resume automatically. Acknowledge the pause briefly and wait. Only after a new explicit user request for desktop control follow [session recovery](./session.skill.md).
+
 1. Start one `acu_session` and use `acu_windows` to identify the target window. Use the CLI session guide when MCP is unavailable.
 2. Read the OCR rows from `acu_snapshot` or CLI `snapshot --window ID --fast --llm`. If you know the label, pass `find` in that first call. Use the evidence you already have when it answers the task. For unresolved or visual targets, follow the [snapshot guide](./snapshot.skill.md).
-3. Use the latest verified target for input. Send known steps in `acu_batch` and use its final result. After input, check the expected result with `expect-text` or a fresh observation when needed.
+3. Send known steps in `acu_batch`. Allow at least 1 second between actions except same-field typing and key releases. For slow windows use [longer intervals](./batch.skill.md) and verify required results with `expect-text` or a fresh observation before continuing.
 4. Stop your own session on completion or failure.
 
 Read only the guides needed for this task. Resolve links relative to this file. CLI examples omit the executable. Use the absolute path to `cu.ps1` in the plugin root, two directories above this file. Use interactive PowerShell.

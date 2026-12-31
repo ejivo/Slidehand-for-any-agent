@@ -55,7 +55,7 @@ public static class AcuDesktopInput
     public static void Perform(string action, long windowId, uint ownerPid, int[] bounds,
         int x, int y, int dx, int dy, uint down, uint up, int count, string sessionDirectory,
         int overlayPid, string observationFile, DateTime observationStamp, DateTime sessionStamp,
-        bool batchLockHeld = false)
+        bool batchLockHeld = false, long previousAction = 0)
     {
         var previousDpi = SetThreadDpiAwarenessContext(new IntPtr(-4));
         if (previousDpi == IntPtr.Zero) throw new InvalidOperationException("dpi_unavailable");
@@ -70,6 +70,10 @@ public static class AcuDesktopInput
             {
                 try { if (!batchLockHeld) commandLock.Lock(0, 1); }
                 catch (IOException) { throw new InvalidOperationException("busy"); }
+                // Standalone PowerShell releases the Rust lock between planning and dispatch.
+                var stamp = Path.Combine(sessionDirectory, "last-action");
+                if (!batchLockHeld && (File.Exists(stamp) ? long.Parse(File.ReadAllText(stamp)) : 0) != previousAction)
+                    throw new InvalidOperationException("stale_observation");
                 Action guard = delegate
                 {
                     if (File.Exists(Path.Combine(sessionDirectory, "cancel")))
@@ -143,6 +147,8 @@ public static class AcuDesktopInput
                         if (i < Math.Abs(dx)) Send(0x1000, Math.Sign(dx) * 120);
                     }
                 }
+                if (!batchLockHeld)
+                    File.WriteAllText(stamp, Stopwatch.GetTimestamp().ToString(System.Globalization.CultureInfo.InvariantCulture));
             }
         }
         finally { SetThreadDpiAwarenessContext(previousDpi); }

@@ -194,7 +194,12 @@ pub fn request(info: &V, args: &[String], may_activate: bool) -> R<V> {
         }
     }
     pipe.put(&json!({"pid":std::process::id(),"epoch":epoch,"sent":(now()/1_000_000) as u64,"args":args}))?;
-    let reply = pipe.get(120000)?;
+    // Batches allow 60 s of work plus up to 24 mandatory 5 s gaps.
+    let reply = pipe.get(if args.first().is_some_and(|s| s == "batch") {
+        190_000
+    } else {
+        120_000
+    })?;
     let _ = pipe.send(&[1]);
     Ok(reply)
 }

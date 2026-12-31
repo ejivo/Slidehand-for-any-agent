@@ -250,6 +250,21 @@ fn resolve(id: usize, a: &Args, obs: &V) -> R<Element> {
     }
     Ok(e)
 }
+pub fn focused_editor(id: usize) -> R<V> {
+    let (api, _) = root(id)?;
+    unsafe {
+        let e = api.GetFocusedElement()?;
+        if e.CurrentControlType()? != UIA_EditControlTypeId
+            || !e.CurrentHasKeyboardFocus()?.as_bool()
+            || !e.CurrentIsEnabled()?.as_bool()
+            || e.CurrentIsPassword()?.as_bool()
+            || desktop::fg() != id
+        {
+            return err("focus_changed");
+        }
+        Ok(json!({"window":id, "pid":e.CurrentProcessId()?, "runtime_id":identity(&e)?}))
+    }
+}
 pub fn focus(id: usize, a: &Args, obs: &V) -> R<impl Fn() -> R<()>> {
     let e = resolve(id, a, obs)?;
     unsafe {

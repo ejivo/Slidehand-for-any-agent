@@ -52,6 +52,7 @@ try {
     $info = [Diagnostics.ProcessStartInfo]::new($fixture)
     $info.UseShellExecute = $false
     $info.ArgumentList.Add($status)
+    $info.ArgumentList.Add('--slow-button')
     $fixtureProcess = [Diagnostics.Process]::Start($info)
     if ($Managed) {
         $testTask = (& $exe host status | ConvertFrom-Json).host.task
@@ -132,7 +133,17 @@ try {
         if ($compat.batch.final.method -ne 'desktop-input') {throw "compat input $($compat|ConvertTo-Json -Depth 5)"}
     }
     Invoke-AcuTestCli scroll --window $window --x $x --y $y --dy -2 --no-refresh | Out-Null
-    Invoke-AcuTestCli type --window $window --text 'AB测试' --no-refresh | Out-Null
+    Invoke-AcuTestCli type --window $window --text 'AB' --no-refresh | Out-Null
+    $typing = [Diagnostics.Stopwatch]::StartNew()
+    Invoke-AcuTestCli type --window $window --text '测试' --no-refresh | Out-Null
+    $continued = $typing.ElapsedMilliseconds
+    if ($continued -ge 1000) { throw "Same-editor continuation waited $continued ms" }
+    $stamp = Join-Path $sessionDir 'last-action'
+    $beforeEnter = [long](Get-Content -LiteralPath $stamp -Raw)
+    Invoke-AcuTestCli key --window $window --key enter --foreground-only --no-refresh | Out-Null
+    $enterGap = ([long](Get-Content -LiteralPath $stamp -Raw) - $beforeEnter) / [Diagnostics.Stopwatch]::Frequency
+    if ($enterGap -lt 1) { throw "Enter dispatched early: $enterGap" }
+    Write-Output "Same-editor continuation $continued ms, Enter gap $enterGap s"
     $keyTimes = foreach ($iteration in 1..7) {
         $started = [Diagnostics.Stopwatch]::StartNew()
         Invoke-AcuTestCli key --window $window --key right --no-refresh | Out-Null
@@ -183,6 +194,19 @@ try {
     Write-Output "Key median $([math]::Round(($keyTimes | Sort-Object)[3],1)) ms"
     Write-Output "Changed snapshot median $([math]::Round(($snapTimes | Sort-Object)[3],1)) ms"
     Write-Output 'UIA, click, wheel, Unicode, key delivery and cache rebuild verified.'
+    $point = @('click','--window',"$window",'--x',"$x",'--y',"$y",'--no-refresh','--foreground-only')
+    ConvertTo-Json -InputObject @($point,$point) -Depth 4 | Set-Content -LiteralPath $steps -Encoding utf8
+    $pair = Invoke-AcuTestCli batch --file $steps
+    if ($pair.batch.completed -ne 2) {throw 'Incomplete click pair'}
+    $compat = & "$base\cu.ps1" desktop-input @point | ConvertFrom-Json
+    if ($compat.method -ne 'desktop-input') {throw "Standalone desktop input failed $($compat.error.message)"}
+    Invoke-AcuTestCli @point --action-gap-ms 1500 | Out-Null
+    Start-Sleep -Milliseconds 100
+    $received = @(Get-Content -LiteralPath $status | Where-Object { $_ -like 'received=*' } | ForEach-Object { [long]$_.Substring(9) })
+    if ($received.Count -ne 5) { throw "Lost click on delayed button: $received" }
+    $gaps = foreach ($i in 2..4) { $received[$i] - $received[$i - 1] }
+    if ($gaps[0] -lt 1000 -or $gaps[1] -lt 1000 -or $gaps[2] -lt 1500) { throw "Short input gap: $gaps" }
+    Write-Output "Delayed button received all clicks. Gaps in ms (batch, PowerShell, CLI): $gaps"
 } finally {
     if ($fixtureProcess -and !$fixtureProcess.HasExited) { $fixtureProcess.Kill() }
     try { Invoke-AcuTestCli session stop | Out-Null }

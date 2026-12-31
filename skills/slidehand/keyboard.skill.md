@@ -1,5 +1,7 @@
 # Keyboard input
 
+Consecutive plain `type --text` calls can continue immediately when Windows confirms the same focused Edit control. A newline, Tab, separate key command, changed or unverifiable field, or explicit `--action-gap-ms` keeps normal spacing. Prefer one call per text block.
+
 Confirm the intended field and window before typing. Use a recent control index when available. Replace the example ID and index with values from the current observation.
 
 | Intent | CLI step |

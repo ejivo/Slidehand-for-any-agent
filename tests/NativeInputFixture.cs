@@ -31,6 +31,19 @@ internal static class NativeInputFixture
             var button = new Button { Text = "Verify", Size = new Size(225, 62), Location = new Point(175, 60) };
             var entry = new TextBox { Size = new Size(240, 25), Location = new Point(175, 145) };
             button.Click += (sender, e) => { status.WriteLine("click"); entry.Focus(); };
+            if (args.Length > 1 && args[1] == "--slow-button")
+            {
+                var timer = new Timer { Interval = 850 };
+                var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                button.Click += (sender, e) =>
+                {
+                    status.WriteLine("received=" + elapsed.ElapsedMilliseconds);
+                    button.Enabled = false;
+                    timer.Start();
+                };
+                timer.Tick += (sender, e) => { timer.Stop(); button.Enabled = true; };
+                form.Disposed += (sender, e) => timer.Dispose();
+            }
             form.MouseWheel += (sender, e) => status.WriteLine("wheel=" + e.Delta);
             entry.MouseWheel += (sender, e) => status.WriteLine("wheel=" + e.Delta);
             entry.TextChanged += (sender, e) => status.WriteLine("text=" + entry.Text);

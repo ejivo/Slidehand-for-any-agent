@@ -465,7 +465,9 @@ impl App {
         }
         guard()?;
         if matches!(cmd, "select" | "perform" | "set-value") {
-            return access::perform(self, id, a, &obs);
+            let result = access::perform(self, id, a, &obs)?;
+            self.mark_action()?;
+            return Ok(result);
         }
         let mut point = None;
         let keyboard = matches!(cmd, "key" | "key-down" | "type");
@@ -531,6 +533,7 @@ impl App {
                         "down":down,"up":up,"count":count,"directory":self.dir,
                         "observation_file":self.path(id),"observation_id":obs["observation_id"],
                         "session_id":record["session_id"],"overlay_pid":record["pid"],
+                        "previous_action":self.last_action()?,
                         "no_refresh":a.has("no-refresh"),"refresh_llm":a.has("refresh-llm"),
                         "refresh_fast":a.has("refresh-fast"),
                     }
@@ -548,6 +551,7 @@ impl App {
                     return Ok(plan);
                 }
                 self.compat_input(&plan["pointer"])?;
+                self.mark_action()?;
                 Ok(json!({"action":cmd,"window":id,"method":"desktop-input"}))
             };
             if self.end.is_some() && a.get("input") == Some("desktop") {
@@ -628,6 +632,14 @@ impl App {
                 }
             }
         }
+        let editor = if a.plain_typing() {
+            access::focused_editor(id).ok()
+        } else {
+            None
+        };
+        if self.continuing_editor.is_some() && editor != self.continuing_editor {
+            return err("focus_changed");
+        }
         if keyboard {
             self.keyboard(a, id, &|| {
                 guard()?;
@@ -636,6 +648,11 @@ impl App {
                 }
                 Ok(())
             })?
+        }
+        if let Some(editor) = editor {
+            self.mark_typing(editor)?;
+        } else {
+            self.mark_action()?;
         }
         let mut result = json!({"action":cmd,"window":id,"method":method});
         if self.end.is_none()

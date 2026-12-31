@@ -113,7 +113,8 @@ if ($manualPointer -or $autoPointer) {
         [AcuDesktopInput]::Perform(
             $plan.action, $plan.window, $plan.pid, [int[]]$plan.rect, $plan.x, $plan.y,
             $plan.dx, $plan.dy, $plan.down, $plan.up, $plan.count, $plan.directory,
-            $plan.overlay_pid, $plan.observation_file, $observationStamp, $sessionStamp)
+            $plan.overlay_pid, $plan.observation_file, $observationStamp, $sessionStamp,
+            $false, [long]$plan.previous_action)
         $reply = @{ok=$true; action=$plan.action; window=$plan.window; method='desktop-input'}
         if (!$plan.no_refresh) {
             $snapshotArgs = @('snapshot', '--window', $plan.window)
@@ -137,7 +138,11 @@ if ($manualPointer -or $autoPointer) {
     } catch {
         $message = $_.Exception.GetBaseException().Message
         $code = if ($message -cmatch '^[a-z_]+$') { $message } else { 'desktop_input_failed' }
-        @{ok=$false; error=@{code=$code; message=$message}} | ConvertTo-Json -Compress
+        if ($code -eq 'user_cancelled') {
+            @{ok=$false; paused=$true; error=@{code=$code; source='physical_esc'; retryable=$false; message='User pressed Esc. Stop the entire task and wait for new user instructions.'}} | ConvertTo-Json -Compress
+        } else {
+            @{ok=$false; error=@{code=$code; message=$message}} | ConvertTo-Json -Compress
+        }
         exit 1
     }
 }

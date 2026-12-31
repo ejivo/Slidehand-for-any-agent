@@ -1,0 +1,2 @@
+b858c85d2390a9fb42876dd6434e1df3d6a6926f3eed0c44697691904481822a  slidehand-0.4.3-win-x64.zip
+64354deaf9ba23ded24bf7c1528dc76a4a636f7cbab43efa35e0efdb0e25e2d8  slidehand-0.4.3-win-x64-gpu.zip

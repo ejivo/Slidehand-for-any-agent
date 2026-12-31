@@ -1,4 +1,4 @@
-param([switch]$Managed)
+param([switch]$Managed,[switch]$Escape)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $version=(Get-Content -LiteralPath "$root/plugin.json" -Raw | ConvertFrom-Json).version
@@ -44,6 +44,11 @@ function Invoke-AcuTool($client,$name,$arguments) {
     $reply=Send-AcuRequest $client 'tools/call' @{name=$name;arguments=$arguments}
     $reply.content[0].text | ConvertFrom-Json
 }
+function Read-AcuEvent($client) {
+    $pending=$client.StandardOutput.ReadLineAsync()
+    if (!$pending.Wait(2000) -or !$pending.Result) {throw 'No cancellation event'}
+    $pending.Result | ConvertFrom-Json
+}
 try {
     if ($Managed) {
         $candidate=(& $exe host status | ConvertFrom-Json).host.task
@@ -67,6 +72,36 @@ try {
     if ((Invoke-AcuTool $b acu_session @{action='start'}).error.code -ne 'session_in_use'){throw 'Second client took over'}
     $null=Invoke-AcuTool $b acu_session @{action='stop'}
     if (!(Invoke-AcuTool $a acu_windows @{}).ok){throw 'Window list failed'}
+    if ($Escape) {
+        foreach ($mode in 'busy','idle') {
+            if ($mode -eq 'busy') {
+                $step=@('key','--window','0','--key','right','--action-gap-ms','5000')
+                $req=@{jsonrpc='2.0';id=123;method='tools/call';params=@{name='acu_batch';arguments=@{steps=(,$step)}}}
+                [IO.File]::WriteAllText("$session/last-action",[string][Diagnostics.Stopwatch]::GetTimestamp())
+                $a.StandardInput.WriteLine((ConvertTo-Json -InputObject $req -Depth 10 -Compress))
+                Start-Sleep -Milliseconds 200
+            }
+            $timer=[Diagnostics.Stopwatch]::StartNew()
+            [IO.File]::WriteAllText("$session/cancel",'esc')
+            $events=@(Read-AcuEvent $a)
+            if ($mode -eq 'busy') {
+                $events+=Read-AcuEvent $a
+                $result=($events | Where-Object id -eq 123).result.content[0].text | ConvertFrom-Json
+                if ($result.error.code -ne 'user_cancelled' -or $result.batch.step -ne 1) {throw "Lost cancellation $($result | ConvertTo-Json -Depth 5)"}
+            }
+            $notice=@($events | Where-Object method -eq 'notifications/message')
+            if ($notice.Count -ne 1 -or $notice[0].params.data.code -ne 'user_cancelled') {throw 'Missing Esc notification'}
+            "$mode notification and pending replies in $($timer.ElapsedMilliseconds) ms"
+            Start-Sleep -Milliseconds 450
+            if (!(Invoke-AcuTool $a acu_session @{action='status'}).session.paused) {throw 'Pause lost after cleanup'}
+            if ((Invoke-AcuTool $b acu_session @{action='start'}).error.code -ne 'user_cancelled') {throw 'Second client bypassed pause'}
+            if ((& $exe session start | ConvertFrom-Json).error.code -ne 'user_cancelled') {throw 'CLI bypassed pause'}
+            if (!(Invoke-AcuTool $a acu_session @{action='resume'}).ok) {throw 'Resume failed'}
+            if (!(Invoke-AcuTool $a acu_session @{action='start'}).session.active) {throw 'Fresh start failed'}
+        }
+        'Esc pause and explicit recovery verified.'
+        return
+    }
     $compiler=Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $fixture=Join-Path $dir 'fixture.exe'
     & $compiler /nologo /target:winexe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/out:$fixture" "$PSScriptRoot\NativeInputFixture.cs"
@@ -85,6 +120,16 @@ try {
         if(!$snapshot.ok -or $snapshot.state.window.id -ne $win[0].id){throw "MCP activation failed $($snapshot.error.code)"}
         Write-Output "Snapshot activation $($snapshot.state.activation)"
     }
+    $tap=@('key','--window',"$($win[0].id)",'--foreground-only','--key','right')
+    $first=Invoke-AcuTool $a acu_batch @{steps=(,$tap)}
+    if (!$first.ok) {throw "MCP key failed $($first.error.code)"}
+    $stamp=Join-Path $session 'last-action'
+    $tick=[long](Get-Content -LiteralPath $stamp -Raw)
+    $second=Invoke-AcuTool $a acu_batch @{steps=(,($tap + @('--action-gap-ms','5000')))}
+    if (!$second.ok) {throw "MCP delayed key failed $($second.error.code)"}
+    $elapsed=([long](Get-Content -LiteralPath $stamp -Raw) - $tick) / [Diagnostics.Stopwatch]::Frequency
+    if ($elapsed -lt 5) {throw "MCP input gap too short: $elapsed"}
+    "MCP cross-call input gap {0:F3} s" -f $elapsed
     $bad=Invoke-AcuTool $a acu_batch @{steps=(,@('key','--window','0','--key','right'))}
     if ($bad.batch.step -ne 1 -or $bad.error.code -ne 'invalid_window'){throw 'Batch guard failed'}
     $times=foreach ($i in 1..30){

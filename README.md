@@ -31,17 +31,19 @@ Slidehand 由 **[@zxiu210](https://github.com/zxiu210)** 主导开发，[@ejivo]
 
 ![Slidehand macOS 蓝色覆盖层与窗口坐标观察预览](docs/assets/macos-overlay-preview.jpg)
 
-## 0.4.2 发行包
+## 发行包
 
-发行包和校验清单见 [0.4.2 Release](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/v0.4.2)。
+下载发行包与校验清单：[Windows 0.4.3](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/v0.4.3) · [macOS 0.4.2](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/v0.4.2)。
+
+Windows 0.4.3 默认给连续动作留出 1 秒，同一输入框可连续键入。按实体 Esc 会暂停桌面控制并通知 MCP 宿主。重新开始前需要用户明确要求继续。能否同步中断模型推理取决于宿主。
 
 | 文件 | 适用场景 |
 | --- | --- |
-| `slidehand-0.4.2-win-x64.zip` | Windows x64 主程序，使用系统 OCR，无需安装 Python |
-| `slidehand-0.4.2-win-x64-gpu.zip` | 可选的 DirectML 模型和运行库，供同版 Windows 主程序交叉核对文字 |
+| `slidehand-0.4.3-win-x64.zip` | Windows x64 主程序，使用系统 OCR，无需安装 Python |
+| `slidehand-0.4.3-win-x64-gpu.zip` | 可选的 DirectML 模型和运行库，供同版 Windows 主程序交叉核对文字 |
 | `slidehand-0.4.2-macos-source.zip` | macOS 13 及以上版本，在 Mac 上编译，使用系统 Vision |
 
-[Windows 操作手册](docs/windows.md) · [在 Mac 上编译和授权](macos/README.md) · [升级说明](docs/releases/0.4.2.md)
+[Windows 操作手册](docs/windows.md) · [在 Mac 上编译和授权](macos/README.md) · [升级说明](docs/releases/0.4.3.md)
 
 ## 先试一次本地识别
 
@@ -63,8 +65,8 @@ Windows 版采用 **Rust + C# + PowerShell** 原生实现，**开箱即用、无
 
 ### 三步解压、自检与接入
 
-1. **解压并本地自检**：下载并解压 `slidehand-0.4.2-win-x64.zip`，在插件根目录的 PowerShell 运行 `.\cu.exe doctor` 与 `.\cu.exe analyze --file .\assets\ocr-check.png`，确认版本为 `0.4.2` 且能识别出 `TEST 123`。
-2. **按需检查独显加速（可选）**：运行 `.\cu.exe gpu-probe`。仅当需要双路文字复核且硬件支持时，再将同版本 `slidehand-0.4.2-win-x64-gpu.zip` 解压到主程序目录旁，并运行 `.\cu.exe config set --gpu-ocr on` 自检。
+1. **解压并本地自检**。下载并解压 `slidehand-0.4.3-win-x64.zip`，在插件根目录的 PowerShell 运行 `.\cu.exe doctor` 与 `.\cu.exe analyze --file .\assets\ocr-check.png`，确认版本为 `0.4.3` 且能识别出 `TEST 123`。
+2. **按需检查独显加速（可选）**。运行 `.\cu.exe gpu-probe`。仅当需要双路文字复核且硬件支持时，再将同版本 `slidehand-0.4.3-win-x64-gpu.zip` 解压到主程序根目录，并运行 `.\cu.exe config set --gpu-ocr on` 自检。
 3. **导入插件或连接 MCP**：通过宿主插件栏导入含 `plugin.json` 的完整目录，确认显示 **Slidehand**；或手动配置 stdio MCP（`command` 指向 `cu.exe` 绝对路径，`args` 填 `["mcp"]`）。需要跨临时终端保活会话时，可在交互 PowerShell 运行 `.\cu.ps1 host provision`。
 
 ![Windows 解压、自检与可选独显配置三步流程](docs/assets/windows-quickstart-setup.jpg)
