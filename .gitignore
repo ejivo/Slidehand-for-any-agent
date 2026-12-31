@@ -1,0 +1,14 @@
+*.zip
+*.zip.*.tmp
+*.exe
+*.dll
+/bin/
+/macos/bin/
+target/
+.acu-state/
+.gpu-build/
+.smoke*/
+/gpu/
+pip-report-*.json
+.DS_Store
+Thumbs.db

@@ -4,7 +4,34 @@
 
 ## 下载状态
 
-当前分支仅包含实验说明和许可证。实验源码与可运行的实验包尚未发布。日常使用请前往[稳定版发行页](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/v0.4.3)。
+[下载实验源码 ZIP](https://github.com/ejivo/Slidehand-for-any-agent/archive/refs/heads/experiment/windows-acceleration.zip) · [Windows 稳定版](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/v0.4.3)
+
+当前提供 Windows 实验源码和可复现基准，尚无独立安装包。源码沿用 0.4.3 基线版本号，请勿覆盖正式安装。
+
+## 第二轮实验 · 复查已观察的按钮
+
+完整观察后，进程保留最近一次控件树中的至多 400 个按钮对象。批次可用 `expect-button --window ID --observation-id STAMP --text NAME --wait-ms 1500` 复查当时名称唯一的按钮。它校验原控件身份、名称、位置、可见性与启用状态，不发送点击。窗口布局变化后应重新观察。
+
+在独立 Windows Forms 测试窗口中，100 个按钮共返回 107 个节点。首次复查从 143.94 ms 降到 1.14 ms。下表计时不含模型、通信或初始快照。
+
+| 操作 | 中位耗时 | P95 |
+| --- | ---: | ---: |
+| 重复复查单个按钮，20 次 | 0.80 ms | 1.43 ms |
+| 依次复查 100 个不同按钮 | 0.56 ms | 1.04 ms |
+| 逐节点读取整棵树，20 次 | 255.18 ms | 259.61 ms |
+
+单控件复查和全树读取的工作量不同。测试覆盖禁用、恢复、改名、移动、删除和后台拦截，完整前台执行仍待验证。首轮使用不同的测试窗体，两轮全树数据不宜直接比较。
+
+## 复现
+
+在已解锁的 Windows x64 桌面使用 PowerShell 7、Rust MSVC 工具链、Visual Studio C++ 构建工具和 .NET Framework 4.x 的 C# 编译器。解压后在仓库根目录执行以下命令。
+
+```powershell
+cargo test --release --locked --manifest-path native/Cargo.toml
+.\tests\uia-lab.ps1
+```
+
+第二条命令会编译覆盖层和测试窗体，在独立状态目录启动测试会话。测试通过 UI Automation 读取窗口，使用测试窗体自己的代码改变按钮状态。结果打印在终端。详见[复查实现](native/src/button.rs)和[基准代码](native/src/uia_lab.rs)。
 
 ## 测试前请读
 
@@ -31,7 +58,7 @@
 
 ## 后续实验
 
-1. 复用会话内的控件索引，测量重复查找同一目标的耗时。
+1. 扩展前台测试，测量完整批次的耗时。
 2. 监听窗口和控件变化，验证局部更新能否及时淘汰失效目标。
 3. 在本地完成目标匹配与结果验证。遇到重名、焦点变化或结果不明确时停止操作，交回 Agent 判断。
 
