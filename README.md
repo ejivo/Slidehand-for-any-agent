@@ -1,4 +1,4 @@
-# Slidehand Lab 0.1.0 · Windows x64
+# Slidehand Lab 0.1.1 · Windows x64
 
 本分支独立研究 Windows 控件定位和本地执行。**实验功能不合并到主分支，也不随稳定版安装或更新。** 想参与测试的用户需单独下载实验包。
 
@@ -6,18 +6,20 @@
 
 [下载实验源码 ZIP](https://github.com/ejivo/Slidehand-for-any-agent/archive/refs/heads/experiment/windows-acceleration.zip) · [Windows 稳定版](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/v0.4.3)
 
-**Lab 0.1.0 必须配合 Slidehand 0.4.3 Windows x64 主包使用。** 只注册主包的 slidehand 插件。主包提供覆盖层、托管进程、MCP 清单与 Skill 入口，独显识别沿用主包同版本 GPU 附属包。
+**Lab 0.1.1 必须配合 Slidehand 0.4.3 Windows x64 主包使用。** 只注册主包的 slidehand 插件。主包提供覆盖层、托管进程、MCP 清单与 Skill 入口，独显识别沿用主包同版本 GPU 附属包。
 
 ## 安装和卸载
 
-先解压主包，再将 `slidehand-lab-0.1.0-win-x64-addon.zip` 解压到另一个目录。关闭主包会话和 MCP 进程。在扩展目录使用 PowerShell 7 执行下列命令，将路径换为主包所在目录。
+先解压主包，再将 `slidehand-lab-0.1.1-win-x64-addon.zip` 解压到另一个目录。关闭主包会话和 MCP 进程。在扩展目录使用 PowerShell 7 执行下列命令，将路径换为主包所在目录。
 
 ```powershell
 .\install.ps1 -Main C:\Slidehand
 C:\Slidehand\cu.exe doctor
 ```
 
-确认 version 为 0.4.3、lab_version 为 0.1.0 后重新加载主插件。脚本更新 cu.exe、bin/desktop-input.dll、batch.skill.md 和 keyboard.skill.md，原件保存在主目录的 .slidehand-lab-0.1.0。保留该目录和扩展安装文件。配置、截图、覆盖层和 GPU 文件保持原样。
+确认 version 为 0.4.3、lab_version 为 0.1.1 后重新加载主插件。脚本更新 cu.exe、bin/cu-overlay.exe、bin/desktop-input.dll、batch.skill.md 和 keyboard.skill.md，原件保存在主目录的 .slidehand-lab-0.1.1。保留该目录和扩展安装文件。配置、截图和 GPU 文件保持原样。
+
+启用覆盖层时，点击和直接调用按钮等操作会在目标位置显示约半秒的蓝色光圈。它表示已发出操作，页面结果仍需验证。光圈不移动系统光标，沿用覆盖层的录屏设置。已安装旧版 Lab 时，先用原扩展卸载，再安装本包。
 
 升级主包前请关闭会话，用同一份扩展执行 `.\install.ps1 -Main C:\Slidehand -Uninstall`。若哈希不符，脚本会拒绝覆盖，请检查本地修改。
 

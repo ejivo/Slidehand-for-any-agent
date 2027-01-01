@@ -21,7 +21,9 @@ use windows_sys::Win32::{
     System::{
         JobObjects::IsProcessInJob,
         LibraryLoader::GetModuleHandleW,
-        Threading::{CreateMutexW, GetCurrentProcess, OpenProcess, WaitForSingleObject},
+        Threading::{
+            CreateMutexW, GetCurrentProcess, GetCurrentThreadId, OpenProcess, WaitForSingleObject,
+        },
     },
     UI::{HiDpi::*, WindowsAndMessaging::*},
 };
@@ -53,6 +55,7 @@ unsafe extern "system" fn keyboard(code: i32, message: WPARAM, data: LPARAM) -> 
     if code == HC_ACTION as i32 {
         let key = &*(data as *const KBDLLHOOKSTRUCT);
         if intercept_escape(key, message as u32, &ESC_HELD, &CANCELLED) {
+            PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
             return 1;
         }
     }
@@ -120,6 +123,17 @@ unsafe fn layer(
         cx: width as i32,
         cy: height as i32,
     };
+    let window = create_layer(class, position, size, include_in_capture)?;
+    Canvas::new(size)?.paint(window.0, position, &raw[12..])?;
+    Ok(window)
+}
+
+unsafe fn create_layer(
+    class: &[u16],
+    position: POINT,
+    size: SIZE,
+    include_in_capture: bool,
+) -> io::Result<Window> {
     let hwnd = CreateWindowExW(
         WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
         class.as_ptr(),
@@ -139,9 +153,40 @@ unsafe fn layer(
     if !include_in_capture {
         require(SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) != 0)?;
     }
-    let dc = CreateCompatibleDC(null_mut());
-    require(!dc.is_null())?;
-    let result = (|| {
+    Ok(window)
+}
+
+struct Canvas {
+    dc: HDC,
+    bitmap: HBITMAP,
+    old: HGDIOBJ,
+    bits: *mut std::ffi::c_void,
+    size: SIZE,
+}
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.old.is_null() {
+                SelectObject(self.dc, self.old);
+            }
+            if !self.bitmap.is_null() {
+                DeleteObject(self.bitmap);
+            }
+            DeleteDC(self.dc);
+        }
+    }
+}
+impl Canvas {
+    unsafe fn new(size: SIZE) -> io::Result<Self> {
+        let dc = CreateCompatibleDC(null_mut());
+        require(!dc.is_null())?;
+        let mut canvas = Self {
+            dc,
+            bitmap: null_mut(),
+            old: null_mut(),
+            bits: null_mut(),
+            size,
+        };
         let mut info: BITMAPINFO = mem::zeroed();
         info.bmiHeader.biSize = mem::size_of::<BITMAPINFOHEADER>() as u32;
         info.bmiHeader.biWidth = size.cx;
@@ -149,43 +194,80 @@ unsafe fn layer(
         info.bmiHeader.biPlanes = 1;
         info.bmiHeader.biBitCount = 32;
         info.bmiHeader.biCompression = BI_RGB;
-        let mut bits = null_mut();
-        let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-        require(!bitmap.is_null())?;
-        let old = SelectObject(dc, bitmap);
-        let result = (|| {
-            require(!old.is_null())?;
-            copy_nonoverlapping(raw[12..].as_ptr(), bits.cast(), raw.len() - 12);
-            let blend = BLENDFUNCTION {
-                BlendOp: AC_SRC_OVER as u8,
-                BlendFlags: 0,
-                SourceConstantAlpha: 255,
-                AlphaFormat: AC_SRC_ALPHA as u8,
-            };
-            let origin = POINT { x: 0, y: 0 };
-            require(
-                UpdateLayeredWindow(
-                    hwnd,
-                    null_mut(),
-                    &position,
-                    &size,
-                    dc,
-                    &origin,
-                    0,
-                    &blend,
-                    ULW_ALPHA,
-                ) != 0,
-            )
-        })();
-        if !old.is_null() {
-            SelectObject(dc, old);
+        canvas.bitmap =
+            CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut canvas.bits, null_mut(), 0);
+        require(!canvas.bitmap.is_null() && !canvas.bits.is_null())?;
+        canvas.old = SelectObject(dc, canvas.bitmap);
+        require(!canvas.old.is_null())?;
+        Ok(canvas)
+    }
+    unsafe fn paint(&mut self, hwnd: HWND, position: POINT, pixels: &[u8]) -> io::Result<()> {
+        if pixels.len() != self.size.cx as usize * self.size.cy as usize * 4 {
+            return Err(io::ErrorKind::InvalidData.into());
         }
-        DeleteObject(bitmap);
-        result
-    })();
-    DeleteDC(dc);
-    result?;
-    Ok(window)
+        copy_nonoverlapping(pixels.as_ptr(), self.bits.cast(), pixels.len());
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        let origin = POINT { x: 0, y: 0 };
+        require(
+            UpdateLayeredWindow(
+                hwnd,
+                null_mut(),
+                &position,
+                &self.size,
+                self.dc,
+                &origin,
+                0,
+                &blend,
+                ULW_ALPHA,
+            ) != 0,
+        )
+    }
+}
+
+const PULSE: u32 = WM_APP + 17;
+const SIDE: i32 = 72;
+fn pulse_frame(pixels: &mut [u8], t: f32) {
+    draw_frame::<true>(pixels, t)
+}
+fn draw_frame<const MIRROR: bool>(pixels: &mut [u8], t: f32) {
+    let radius = 7.0 + 24.0 * (1.0 - (1.0 - t).powi(3));
+    let fade = (1.0 - t * t).clamp(0., 1.);
+    let side = SIDE as usize;
+    let span = if MIRROR { side / 2 } else { side };
+    let stride = side * 4;
+    for row in 0..span {
+        let line = &mut pixels[row * stride..(row + 1) * stride];
+        let y = (row as i32 - SIDE / 2) as f32 + 0.5;
+        for col in 0..span {
+            let x = (col as i32 - SIDE / 2) as f32 + 0.5;
+            let d = (x * x + y * y).sqrt();
+            let ring = (d - radius).abs();
+            let edge = (1.9 - ring).clamp(0., 1.) * (1. - t);
+            let core = (4.5 - d).clamp(0., 1.);
+            let rim = (6. - d).clamp(0., 1.) - core;
+            let halo = (1. - d / 18.).max(0.).powi(2) * 0.65;
+            let a = (edge + core + rim + halo).min(1.) * fade;
+            let rgba = [
+                (255. * a) as u8,
+                ((151. + 104. * rim) * a) as u8,
+                ((38. + 217. * rim) * a) as u8,
+                (255. * a) as u8,
+            ];
+            line[col * 4..col * 4 + 4].copy_from_slice(&rgba);
+            if MIRROR {
+                let right = stride - (col + 1) * 4;
+                line[right..right + 4].copy_from_slice(&rgba);
+            }
+        }
+        if MIRROR {
+            pixels.copy_within(row * stride..(row + 1) * stride, (side - 1 - row) * stride);
+        }
+    }
 }
 
 fn parameter<'a>(args: &'a HashMap<OsString, OsString>, name: &str) -> io::Result<&'a OsString> {
@@ -269,7 +351,9 @@ unsafe fn run(args: &HashMap<OsString, OsString>) -> io::Result<()> {
     let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), instance, 0);
     require(!hook.is_null())?;
     let result = (|| {
-        require(SetTimer(null_mut(), 0, 12, None) != 0)?;
+        let mut timer = SetTimer(null_mut(), 0, 48, None);
+        require(timer != 0)?;
+        let mut animating = false;
         for window in &windows {
             ShowWindow(window.0, SW_SHOWNOACTIVATE);
         }
@@ -277,6 +361,10 @@ unsafe fn run(args: &HashMap<OsString, OsString>) -> io::Result<()> {
         let mut message: MSG = mem::zeroed();
         let mut cancelled_at = None;
         let mut key_check = std::time::Instant::now();
+        let size = SIZE { cx: SIDE, cy: SIDE };
+        let mut marker: Option<(Window, Canvas)> = None;
+        let mut pulse = None;
+        let mut frame = vec![0; (SIDE * SIDE * 4) as usize];
 
         loop {
             let result = GetMessageW(&mut message, null_mut(), 0, 0);
@@ -295,13 +383,54 @@ unsafe fn run(args: &HashMap<OsString, OsString>) -> io::Result<()> {
                     for window in &windows {
                         ShowWindow(window.0, SW_HIDE);
                     }
+                    marker = None;
+                    pulse = None;
                     cancelled_at = Some(std::time::Instant::now());
                 }
                 if !ESC_HELD.load(Relaxed) || cancelled_at.unwrap().elapsed().as_secs() >= 2 {
                     return Ok(());
                 }
             }
-            if message.message == WM_TIMER && key_check.elapsed().as_millis() >= 48 {
+            if message.message == PULSE && !windows.is_empty() && cancelled_at.is_none() {
+                let pos = POINT {
+                    x: (message.wParam as i32).saturating_sub(SIDE / 2),
+                    y: (message.lParam as i32).saturating_sub(SIDE / 2),
+                };
+                if marker.is_none() {
+                    marker = create_layer(&class, pos, size, include)
+                        .and_then(|w| Canvas::new(size).map(|c| (w, c)))
+                        .ok();
+                }
+                if marker.is_some() {
+                    pulse = Some((pos, std::time::Instant::now()));
+                }
+            }
+            if message.message == PULSE || message.message == WM_TIMER {
+                if let (Some((window, canvas)), Some((pos, start))) = (&mut marker, pulse) {
+                    let t = start.elapsed().as_secs_f32() / 0.48;
+                    if t >= 1. {
+                        ShowWindow(window.0, SW_HIDE);
+                        pulse = None;
+                    } else {
+                        pulse_frame(&mut frame, t);
+                        if canvas.paint(window.0, pos, &frame).is_ok()
+                            && IsWindowVisible(window.0) == 0
+                        {
+                            ShowWindow(window.0, SW_SHOWNOACTIVATE);
+                        }
+                    }
+                }
+            }
+            if pulse.is_some() != animating {
+                let next = SetTimer(null_mut(), 0, if pulse.is_some() { 12 } else { 48 }, None);
+                if next != 0 {
+                    KillTimer(null_mut(), timer);
+                    timer = next;
+                    animating = pulse.is_some();
+                }
+            }
+            if message.message == WM_TIMER && (!animating || key_check.elapsed().as_millis() >= 48)
+            {
                 let _ = keyboard_hold::release_keys(folder, CANCELLED.load(Relaxed), false);
                 key_check = std::time::Instant::now();
             }
@@ -317,6 +446,51 @@ unsafe fn run(args: &HashMap<OsString, OsString>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mirrored_frames_match_full_render() {
+        let mut full = vec![0; (SIDE * SIDE * 4) as usize];
+        let mut mirrored = full.clone();
+        for i in 0..=60 {
+            let t = i as f32 / 60.;
+            draw_frame::<false>(&mut full, t);
+            pulse_frame(&mut mirrored, t);
+            assert!(full == mirrored, "frame {i}");
+        }
+    }
+
+    #[test]
+    #[ignore = "local rendering benchmark"]
+    fn compare_pulse_cost() {
+        let mut frame = vec![0; (SIDE * SIDE * 4) as usize];
+        for (name, draw) in [
+            ("full", draw_frame::<false> as fn(&mut [u8], f32)),
+            ("mirror", pulse_frame),
+        ] {
+            let start = std::time::Instant::now();
+            for i in 0..2000 {
+                draw(&mut frame, (i % 60) as f32 / 60.);
+                std::hint::black_box(&frame);
+            }
+            println!("{name}: {:?} per frame", start.elapsed() / 2000);
+        }
+    }
+
+    #[test]
+    fn pulse_expands_and_fades() {
+        let mut pixels = vec![0; (SIDE * SIDE * 4) as usize];
+        let alpha =
+            |frame: &[u8], x: i32| frame[((SIDE / 2 * SIDE + SIDE / 2 + x) * 4 + 3) as usize];
+        pulse_frame(&mut pixels, 0.);
+        assert!(alpha(&pixels, 7) > alpha(&pixels, 28));
+        pulse_frame(&mut pixels, 0.5);
+        assert!(alpha(&pixels, 28) > alpha(&pixels, 7));
+        assert!(pixels
+            .chunks_exact(4)
+            .all(|p| p[..3].iter().all(|&v| v <= p[3])));
+        pulse_frame(&mut pixels, 1.);
+        assert!(pixels.iter().all(|&v| v == 0));
+    }
 
     #[test]
     fn escape_hook_separates_injected_and_physical_input() {

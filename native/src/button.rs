@@ -141,6 +141,36 @@ fn ready_key(e: &Element, window: &V, name: &str) -> R<Option<V>> {
     }
 }
 
+// A disabled control can rule out readiness, but only a fresh unique lookup
+// can authorize the next action. Periodically rediscover replaced controls.
+pub(super) fn probe_next<'a>(
+    id: usize,
+    window: &'a V,
+    name: &'a str,
+    mut prior: Option<Element>,
+) -> impl FnMut() -> R<Option<V>> + 'a {
+    let mut last = Instant::now();
+    move || {
+        if last.elapsed() < Duration::from_millis(300) {
+            if let Some(e) = prior.as_ref() {
+                unsafe {
+                    if e.CurrentIsEnabled().is_ok_and(|b| !b.as_bool())
+                        && e.CurrentName().is_ok_and(|s| s.to_string() == name)
+                    {
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+        prior = locate(id, name, None)?.0;
+        last = Instant::now();
+        match &prior {
+            Some(e) => ready_key(e, window, name),
+            None => Ok(None),
+        }
+    }
+}
+
 impl App {
     pub(crate) fn submit_and_wait(&self, a: &Args, link: &mut Option<V>) -> R<V> {
         let id = a.hwnd()?;
@@ -165,8 +195,9 @@ impl App {
             Ok(())
         };
         guard()?;
-        if let Some(e) = locate(id, expected, None)?.0 {
-            if ready_key(&e, &window, expected)?.is_some() {
+        let prior = locate(id, expected, None)?.0;
+        if let Some(e) = &prior {
+            if ready_key(e, &window, expected)?.is_some() {
                 return err("already_ready");
             }
         }
@@ -175,15 +206,13 @@ impl App {
         key.v.insert("foreground-only".into(), "true".into());
         key.v.insert("no-refresh".into(), "true".into());
         self.act(&key)?;
+        let mut probe = probe_next(id, &window, expected, prior);
         let result = wait_ready(
             window["pid"].as_u64().ok_or("invalid_window")? as u32,
             limit,
             guard,
             || {
-                let Some(e) = locate(id, expected, None)?.0 else {
-                    return Ok(false);
-                };
-                *link = ready_key(&e, &window, expected)?;
+                *link = probe()?;
                 Ok(link.is_some())
             },
         );
@@ -261,22 +290,20 @@ impl App {
             }
             guard()?;
             let dispatched = pattern.Invoke();
+            if dispatched.is_ok() {
+                self.pulse(
+                    rect.left.midpoint(rect.right),
+                    rect.top.midpoint(rect.bottom),
+                );
+            }
+            let mut probe = probe_next(id, &window, expected, prior);
             let verified = self
                 .mark_action()
                 .and_then(|_| Ok(dispatched?))
                 .and_then(|_| {
                     wait_ready(pid, limit, guard, || {
                         if next.is_some() {
-                            if let Some(ref candidate) = prior {
-                                if matches!(ready_key(candidate, &window, expected), Ok(None)) {
-                                    return Ok(false);
-                                }
-                            }
-                            let (current, _) = locate(id, expected, None)?;
-                            let Some(candidate) = current else {
-                                return Ok(false);
-                            };
-                            *link = ready_key(&candidate, &window, expected)?;
+                            *link = probe()?;
                             return Ok(link.is_some());
                         }
                         valid()?;
@@ -362,8 +389,17 @@ pub(super) fn wait_ready(
     let mut watch = None;
     loop {
         guard()?;
+        // A zero budget requests one immediate probe, without polling.
+        if !limit.is_zero() && start.elapsed() >= limit {
+            return err("button_not_ready");
+        }
         if inspect()? {
-            return guard();
+            guard()?;
+            return if limit.is_zero() || start.elapsed() < limit {
+                Ok(())
+            } else {
+                err("button_not_ready")
+            };
         }
         let remaining = limit.saturating_sub(start.elapsed());
         if remaining.is_zero() {
@@ -402,6 +438,38 @@ pub(super) fn check_button(id: usize, query: &Args, obs: &V, rect: &V) -> R<bool
         }
         Ok(!e.CurrentIsOffscreen()?.as_bool() && r.right > r.left && r.bottom > r.top)
     }
+}
+
+#[test]
+fn late_readiness_does_not_authorize_next_action() {
+    let result = wait_ready(
+        0,
+        Duration::from_millis(10),
+        || Ok(()),
+        || {
+            ms(25);
+            Ok(true)
+        },
+    );
+    assert_eq!(result.unwrap_err().to_string(), "button_not_ready");
+    wait_ready(0, Duration::ZERO, || Ok(()), || Ok(true)).unwrap();
+    let cancelled = std::cell::Cell::new(false);
+    let result = wait_ready(
+        0,
+        Duration::from_millis(500),
+        || {
+            if cancelled.get() {
+                err("user_cancelled")
+            } else {
+                Ok(())
+            }
+        },
+        || {
+            cancelled.set(true);
+            Ok(true)
+        },
+    );
+    assert_eq!(result.unwrap_err().to_string(), "user_cancelled");
 }
 
 #[test]

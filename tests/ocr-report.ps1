@@ -1,4 +1,4 @@
-param([string]$Baseline, [string]$Candidate)
+param([string]$Baseline, [string]$Candidate,[switch]$Small)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if (!$Baseline) { $Baseline = "$root/slidehand-0.4.1-win-x64.zip" }
@@ -9,8 +9,11 @@ Add-Type -AssemblyName System.Drawing
 $before = $env:ACU_HOME
 try {
     $env:ACU_HOME = "$dir/state"
-    $results = foreach ($size in 10,13,18,26) {
-        foreach ($colors in @(@(255,15),@(24,245),@(222,182))) {
+    $sizes=10,13,18,26
+    $palette=@(@(255,15),@(24,245),@(222,182))
+    if ($Small) {$sizes=9,11,12,14; $palette=@(@(235,215),@(40,65),@(255,15))}
+    $results = foreach ($size in $sizes) {
+        foreach ($colors in $palette) {
             foreach ($label in 'Save Changes','检查更新','Status 123','文件管理') {
                 $bitmap = [Drawing.Bitmap]::new(480,220)
                 $g = [Drawing.Graphics]::FromImage($bitmap)
@@ -34,7 +37,7 @@ try {
                         $v = $answer.state
                         @(@($v.text) + @($v.buttons) | Where-Object { $_ -and $_[0] -ceq $label -and [Math]::Abs($_[1]-240) -lt 15 -and $_[2] -lt 45 }).Count
                     } else { throw "Unrecognized OCR response from $version" }
-                    [pscustomobject]@{Version=$version;Size=$size;Label=$label;Background=$bg;Exact=($matched -eq 1);Report=($matched -eq 1 -and $v.next -eq 'report');Ms=$answer.elapsed_ms[0]}
+                    [pscustomobject]@{Version=$version;Size=$size;Label=$label;Background=$bg;Exact=($matched -eq 1);Report=($matched -eq 1 -and $v.next -eq 'report');Ms=$answer.elapsed_ms[0];Raw=($v.text|ConvertTo-Json -Compress)}
                 }
             }
         }
@@ -48,5 +51,5 @@ try {
         "$version exact $hits/$($data.Count), median $ms ms"
     }
     "Report-only correct $reports/$($data.Count), $dir/results.csv"
-    if ($reports * 100 -lt 65 * $data.Count) { throw 'Offline report target missed' }
+    if (!$Small -and $reports * 100 -lt 65 * $data.Count) { throw 'Offline report target missed' }
 } finally { $env:ACU_HOME = $before }

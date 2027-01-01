@@ -73,6 +73,19 @@ impl App {
     pub fn overlay(&self) -> PathBuf {
         self.root.join("bin/cu-overlay.exe")
     }
+    pub(crate) fn pulse(&self, x: i32, y: i32) {
+        let session = self.record();
+        if session["overlay_visible"] != true {
+            return;
+        }
+        unsafe {
+            let h = FindWindowW(wide("AgentComputerUseOverlay").as_ptr(), null());
+            let mut pid = 0;
+            if !h.is_null() && GetWindowThreadProcessId(h, &mut pid) != 0 && session["pid"] == pid {
+                PostMessageW(h, WM_APP + 17, x as usize, y as isize);
+            }
+        }
+    }
     fn record(&self) -> V {
         read(&self.dir.join("session.json")).unwrap_or(V::Null)
     }
@@ -192,6 +205,14 @@ impl App {
         self.check_pause(a)?;
         fs::create_dir(&self.dir)?;
         let mut c = Command::new(self.overlay());
+        if let Some(owner) = a.get("mcp-owner") {
+            let pid = owner
+                .split_once('-')
+                .ok_or("invalid_owner")?
+                .0
+                .parse::<u32>()?;
+            c.arg("--owner-pid").arg(pid.to_string());
+        }
         for m in ["stop", "cancel", "ready", "error"] {
             c.arg(format!("--{m}-file")).arg(self.dir.join(m));
         }
@@ -288,7 +309,14 @@ impl App {
                 write(&info, &json!({"pid":pid,"created":born(pid),"epoch":epoch}))?;
                 let mut last = Instant::now();
                 let mut stopping = false;
+                let mut owner = None;
                 while !stopping
+                    && !owner
+                        .as_ref()
+                        .is_some_and(|p: &std::os::windows::io::OwnedHandle| {
+                            use std::os::windows::io::AsRawHandle;
+                            unsafe { WaitForSingleObject(p.as_raw_handle(), 0) != WAIT_TIMEOUT }
+                        })
                     && last.elapsed() < Duration::from_secs(600)
                     && !self.home.join("exit").exists()
                     && !self.dir.join("cancel").exists()
@@ -309,6 +337,25 @@ impl App {
                                 let mut app = App::new()?;
                                 app.client = Some(pipe.clone());
                                 let result = app.run(&a);
+                                if result.is_ok() && a.cmd == "session" && a.op == "start" {
+                                    owner = None;
+                                    if let Some(token) = a.get("mcp-owner") {
+                                        use std::os::windows::io::FromRawHandle;
+                                        let pid = token
+                                            .split_once('-')
+                                            .ok_or("invalid_owner")?
+                                            .0
+                                            .parse::<u32>()?;
+                                        let h = unsafe { OpenProcess(SYNCHRONIZE_MASK, 0, pid) };
+                                        if h.is_null() {
+                                            stopping = true;
+                                            return err("client_disconnected");
+                                        }
+                                        owner = Some(unsafe {
+                                            std::os::windows::io::OwnedHandle::from_raw_handle(h)
+                                        });
+                                    }
+                                }
                                 stopping = a.cmd == "session" && a.op == "stop" && result.is_ok();
                                 result
                             })();

@@ -2,10 +2,10 @@ param([Parameter(Mandatory)][string]$MainArchive)
 $ErrorActionPreference = 'Stop'
 $base = $PSScriptRoot
 . "$base/build-archive.ps1"
-$version = '0.1.0'
+$version = '0.1.1'
 $main = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $MainArchive).Path)
 try {
-    $files = @('cu.exe','bin/desktop-input.dll','skills/slidehand/batch.skill.md','skills/slidehand/keyboard.skill.md')
+    $files = @('cu.exe','bin/cu-overlay.exe','bin/desktop-input.dll','skills/slidehand/batch.skill.md','skills/slidehand/keyboard.skill.md')
     $hash = @{}
     foreach ($file in $files) {
         $stream = $main.GetEntry($file).Open()
@@ -16,6 +16,8 @@ try {
 } finally { $main.Dispose() }
 cargo build --locked --release --bin cu --manifest-path "$base/native/Cargo.toml"
 if ($LASTEXITCODE) {throw 'Rust build failed'}
+cargo build --locked --release --manifest-path "$base/overlay-src/Cargo.toml"
+if ($LASTEXITCODE) {throw 'Overlay build failed'}
 $out = "$base\native\target\release"
 & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:library /optimize+ "/out:$out\desktop-input.dll" "$base\native\DesktopInput.cs"
 if ($LASTEXITCODE) {throw 'Input build failed'}
@@ -25,6 +27,7 @@ $patch = @{}
 foreach ($file in $files) {
     $name = Split-Path $file -Leaf
     $source = if ($file.StartsWith('skills/')) { "$base/guides/$name" } else { "$out/$name" }
+    if ($name -eq 'cu-overlay.exe') { $source="$base/overlay-src/target/release/cu-overlay.exe" }
     $entries["payload/$name.lab"] = $source
     $patch[$file] = (Get-FileHash -LiteralPath $source).Hash
 }

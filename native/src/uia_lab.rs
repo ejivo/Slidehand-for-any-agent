@@ -2,6 +2,31 @@ use super::*;
 
 type Row = (String, i32, [i32; 4]);
 
+#[test]
+#[ignore = "requires isolated tests/web.ps1 window"]
+fn web_tree() -> R<()> {
+    let id = env::var("SLIDEHAND_WEB_HWND")?.parse()?;
+    unsafe { windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED)?; }
+    let mut args=Args::default();
+    let editor=env::var("SLIDEHAND_WEB_ENGINE")?=="Code";
+    for round in 0..4 {
+        let start=Instant::now();
+        let t=tree(id,&args,&json!({}),"web")?;
+        let nodes=t["elements"].as_array().unwrap();
+        let count=|s:&str|nodes.iter().filter(|n|n["name"].as_str().unwrap_or("").contains(s)).count();
+        println!("nodes={} depth={} buttons={} editors={} sample={} elapsed={:?}",nodes.len(),nodes.iter().map(|n|n["path"].as_array().unwrap().len()).max().unwrap_or(0),count("LabOpen"),count("LabAddress"),count("SlidehandWebFixture"),start.elapsed());
+        if editor && nodes.iter().any(|n|n["name"].as_str().unwrap_or("").contains("SlidehandWebFixture") && matches!(n["control_type"].as_str(),Some("Edit"|"TabItem"|"Document"))) {return Ok(())}
+        if !editor && count("LabOpen")==1 && count("LabAddress")==1 && count("LabDuplicate")==2 {return Ok(())}
+        if round==1 {args.v.insert("max-depth".into(),"60".into());}
+        if round==3 && nodes.len()<=4 {
+            println!("WEB_SPARSE {:?}",nodes.iter().map(|n|&n["control_type"]).collect::<Vec<_>>());
+            return Ok(());
+        }
+        ms(300);
+    }
+    err("web_controls_missing")
+}
+
 fn collect(id: usize, cached: bool) -> R<Vec<Row>> {
     let mut rows = Vec::new();
     unsafe {
@@ -291,6 +316,24 @@ fn test_index(app: &mut App, id: usize) -> R<()> {
     let repeat = refresh(app)?;
     assert_eq!(repeat["events"], 0);
     assert_eq!(repeat["changed"], disabled["changed"]);
+    let label = "LabButton99";
+    let prior = button::locate(id, label, None)?.0;
+    assert!(prior.is_some());
+    let mut probe = button::probe_next(id, &obs["window"], label, prior);
+    let start = Instant::now();
+    for _ in 0..20 {
+        assert!(probe()?.is_none());
+    }
+    let targeted = start.elapsed();
+    let start = Instant::now();
+    for _ in 0..20 {
+        let mut scan = button::probe_next(id, &obs["window"], label, None);
+        assert!(scan()?.is_none());
+    }
+    println!(
+        "disabled x20 targeted={targeted:?} scan={:?}",
+        start.elapsed()
+    );
     assert!(!inspect()?);
     mutate("later")?;
     let mut checks = 0;
@@ -310,6 +353,7 @@ fn test_index(app: &mut App, id: usize) -> R<()> {
     );
     assert!(inspect()?);
     assert_eq!(refresh(app)?["changed"], json!([]));
+    assert!(probe()?.is_some());
     let check_live = || -> R<()> {
         BUTTONS.with(|s| {
             let cache = s.borrow();

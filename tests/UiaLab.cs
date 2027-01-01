@@ -23,6 +23,13 @@ static class UiaLab {
                 form.Controls.AddRange(new Control[]{open,next});
                 var delay = new Timer { Interval=350 };
                 var log = Path.Combine(home,"received");
+                if (chain=="soak") {
+                    int count=0;
+                    open.Click+=delegate {
+                        File.AppendAllText(log,(++count)+"\n");
+                        open.Text=count%2==1?"Again":"Open";
+                    };
+                }
                 if (chain=="editor") {
                     var box=new TextBox {AccessibleName="Address",Left=40,Top=100,Width=400};
                     form.Controls.Add(box);
@@ -40,12 +47,25 @@ static class UiaLab {
                     next.Click+=delegate {File.AppendAllText(times,sw.ElapsedMilliseconds+"\n");};
                 }
                 open.Click += delegate {
+                    if (chain=="soak") return;
                     File.AppendAllText(log,"A");
                     delay.Start();
                 };
                 delay.Tick += delegate {
                     delay.Stop();
                     if (!next.Enabled) {
+                        if (chain=="replace") {
+                            next.Text="Retired";
+                            var replacement=new Button {Text="Next",Left=300,Top=20};
+                            replacement.Click+=delegate {File.AppendAllText(log,"B");form.Controls.Add(finish);};
+                            form.Controls.Add(replacement);
+                            return;
+                        }
+                        if (chain=="ambiguous") {
+                            var other=new Button {Text="Next",Left=300,Top=20};
+                            other.Click+=delegate {File.AppendAllText(log,"X");};
+                            form.Controls.Add(other);
+                        }
                         next.Enabled=true;
                         if (chain=="move" || chain=="cancel") { delay.Interval=450; delay.Start(); }
                     } else if (chain=="cancel") {

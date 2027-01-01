@@ -80,6 +80,11 @@ impl App {
     }
 
     pub fn mark_pointer(&self, a: &Args, id: usize, point: Option<(i32, i32)>) -> R<()> {
+        if let Some((x, y)) =
+            point.filter(|_| matches!(a.cmd.as_str(), "click" | "scroll" | "hold"))
+        {
+            self.pulse(x, y);
+        }
         if a.cmd == "click"
             && a.get("button").unwrap_or("left") == "left"
             && a.get("count").unwrap_or("1") == "1"

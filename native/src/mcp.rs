@@ -93,18 +93,55 @@ fn send(v: &V) -> io::Result<()> {
     output.flush()
 }
 
+use std::sync::atomic::{AtomicBool, Ordering};
+static DISCONNECTED: AtomicBool = AtomicBool::new(false);
+
+fn disconnect(tx: &mpsc::SyncSender<Vec<u8>>) {
+    DISCONNECTED.store(true, Ordering::Release);
+    let _ = tx.try_send(Vec::new());
+}
+
+fn watch_agent(tx: mpsc::SyncSender<Vec<u8>>) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
+    let mut pid = 0;
+    unsafe {
+        if GetNamedPipeServerProcessId(io::stdin().as_raw_handle(), &mut pid) == 0
+            || pid == 0 || pid == std::process::id() {
+            return;
+        }
+        let handle = OpenProcess(0x0010_0000, 0, pid);
+        if handle.is_null() { return; }
+        let raw = handle as usize;
+        std::thread::spawn(move || {
+            let exited = WaitForSingleObject(raw as _, u32::MAX) == 0;
+            CloseHandle(raw as _);
+            if exited { disconnect(&tx); }
+        });
+    }
+}
+
 // Independent of stdin and blocking UIA/OCR calls. Only watch the owning session.
 struct EscapeWatch {
+    cancelled: std::sync::Arc<AtomicBool>,
     stop: mpsc::Sender<()>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 impl EscapeWatch {
-    fn new(dir: PathBuf, home: PathBuf, session: V) -> Self {
+    fn new(dir: PathBuf, home: PathBuf, session: V, wake: mpsc::SyncSender<Vec<u8>>) -> Self {
+        let cancelled = std::sync::Arc::new(AtomicBool::new(false));
+        let signal = cancelled.clone();
         let (stop, rx) = mpsc::channel();
         let worker = std::thread::spawn(move || {
             let cancel = dir.join("cancel");
             let saved = home.join("esc-paused");
             loop {
+                if DISCONNECTED.load(Ordering::Acquire) {
+                    if read(&dir.join("session.json")).is_ok_and(|v| v["session_id"] == session) {
+                        let _ = fs::write(dir.join("stop"), []);
+                    }
+                    break;
+                }
                 if (cancel.exists()
                     && read(&dir.join("session.json")).is_ok_and(|v| v["session_id"] == session))
                     || (saved.exists() && read(&saved).is_ok_and(|v| v == session))
@@ -113,6 +150,8 @@ impl EscapeWatch {
                         "params":{"level":"emergency","logger":"slidehand","data":{
                             "code":"user_cancelled","source":"physical_esc","paused":true,
                             "retryable":false,"message":PAUSE_MESSAGE}}}));
+                    signal.store(true, Ordering::Release);
+                    let _ = wake.try_send(Vec::new());
                     break;
                 }
                 if !matches!(
@@ -124,6 +163,7 @@ impl EscapeWatch {
             }
         });
         Self {
+            cancelled,
             stop,
             worker: Some(worker),
         }
@@ -139,6 +179,7 @@ impl Drop for EscapeWatch {
 }
 
 struct Connection {
+    wake: mpsc::SyncSender<Vec<u8>>,
     watch: Option<EscapeWatch>,
     owner: String,
     initialized: bool,
@@ -146,8 +187,9 @@ struct Connection {
     last: Instant,
 }
 impl Connection {
-    fn new() -> Self {
+    fn new(wake: mpsc::SyncSender<Vec<u8>>) -> Self {
         Self {
+            wake,
             owner: format!("{}-{}", std::process::id(), now()),
             watch: None,
             initialized: false,
@@ -182,6 +224,7 @@ impl Connection {
                                 app.dir,
                                 app.home,
                                 value["session"]["session_id"].clone(),
+                                self.wake.clone(),
                             ));
                         }
                         self.active = true;
@@ -278,6 +321,8 @@ impl Drop for Connection {
 }
 pub fn serve() -> R<()> {
     let (tx, rx) = mpsc::sync_channel(1);
+    watch_agent(tx.clone());
+    let mut conn = Connection::new(tx.clone());
     std::thread::spawn(move || {
         let mut input = io::stdin().lock();
         loop {
@@ -295,9 +340,10 @@ pub fn serve() -> R<()> {
                 _ => break,
             }
         }
+        disconnect(&tx);
     });
-    let mut conn = Connection::new();
     loop {
+        if DISCONNECTED.load(Ordering::Acquire) { break; }
         let wait = if conn.active {
             IDLE.saturating_sub(conn.last.elapsed())
         } else {
@@ -307,26 +353,18 @@ pub fn serve() -> R<()> {
             conn.cleanup();
             continue;
         }
-        let timeout = if conn.active {
-            wait.min(Duration::from_millis(100))
-        } else {
-            wait
-        };
-        let line = match rx.recv_timeout(timeout) {
+        let line = match rx.recv_timeout(wait) {
             Ok(line) => line,
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                if conn
-                    .watch
-                    .as_ref()
-                    .and_then(|w| w.worker.as_ref())
-                    .is_some_and(|w| w.is_finished())
-                {
-                    conn.cleanup();
-                }
-                continue;
-            }
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(_) => break,
         };
+        if conn.watch.as_ref().is_some_and(|w| w.cancelled.load(Ordering::Acquire)) {
+            conn.cleanup();
+        }
+        if line.is_empty() { continue; }
+        if DISCONNECTED.load(Ordering::Acquire) {
+            break;
+        }
         let reply = match serde_json::from_slice(&line) {
             Ok(req) => conn.dispatch(req),
             Err(_) => Some(
@@ -345,7 +383,7 @@ mod tests {
     use super::*;
     #[test]
     fn no_tools_before_handshake() {
-        let mut c = Connection::new();
+        let mut c = Connection::new(mpsc::sync_channel(1).0);
         assert_eq!(
             c.dispatch(json!({"jsonrpc":"2.0","id":"a","method":"tools/list"}))
                 .unwrap()["error"]["code"],

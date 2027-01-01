@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>SlidehandWebFixture</title>
+<main><section aria-label="Details">
+<input aria-label="LabAddress">
+<button>LabDuplicate</button><button>LabDuplicate</button>
+<button id="first">LabOpen</button>
+<button id="next" disabled>LabNext</button>
+<div id="rows"></div>
+</section></main>
+<script>
+for (let i=0;i<30;i++){
+  const row=document.createElement('button')
+  row.textContent='LabRow'+i
+  rows.append(row)
+}
+first.onclick=()=>setTimeout(()=>{ next.disabled=false;first.textContent='Verified' },300)
+next.onclick=()=>next.textContent='LabDone'
+</script>

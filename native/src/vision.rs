@@ -411,17 +411,37 @@ fn label_strip(img: &RgbaImage) -> Option<Vec<Label>> {
     if peak < 16 || right <= left || bottom <= top + 4 || right - left < bottom - top {
         return None;
     }
-    let scale = (44 / (bottom - top)).clamp(1, 5).min(2400 / (right - left));
+    let tiny = bottom - top <= 10 || (peak < 32 && bottom - top <= 15);
+    let target = if tiny { 32 } else { 44 };
+    let scale = (target / (bottom - top))
+        .clamp(1, 5)
+        .min(2400 / (right - left));
+    if scale == 0 {
+        return None;
+    }
     let pad = 20;
-    let crop = image::imageops::crop_imm(&gray, left, top, right - left, bottom - top);
+    let mut crop =
+        image::imageops::crop_imm(&gray, left, top, right - left, bottom - top).to_image();
+    let normalize = |image: &mut image::GrayImage| {
+        for p in image.iter_mut() {
+            *p = 255 - (p.abs_diff(bg).min(peak) as u16 * 255 / peak as u16) as u8;
+        }
+    };
+    if tiny {
+        normalize(&mut crop);
+    }
     let mut strip = image::imageops::resize(
-        &*crop,
+        &crop,
         (right - left) * scale,
         (bottom - top) * scale,
-        image::imageops::FilterType::CatmullRom,
+        if tiny {
+            image::imageops::FilterType::Triangle
+        } else {
+            image::imageops::FilterType::CatmullRom
+        },
     );
-    for p in strip.iter_mut() {
-        *p = 255 - (p.abs_diff(bg).min(peak) as u16 * 255 / peak as u16) as u8;
+    if !tiny {
+        normalize(&mut strip);
     }
     let mut canvas = image::GrayImage::from_pixel(
         strip.width() + 2 * pad,
@@ -1281,6 +1301,9 @@ fn view(mut s: V, a: &Args) -> V {
             out["partial"] = json!(true)
         }
         if !query.is_empty() {
+            if s["uia"]["available"] == true && control_rows.is_empty() && !ocr_rows.is_empty() {
+                out["uia_no_match"] = json!(true);
+            }
             let paired = matching_controls(&ocr_rows, &control_rows, &s["screenshot"]);
             count -= paired.len();
             for (row, _) in &paired {

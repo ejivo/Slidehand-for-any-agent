@@ -14,7 +14,7 @@ if ($LASTEXITCODE) {throw 'Fixture build failed'}
 . "$PSScriptRoot/lab-rpc.ps1"
 $old=$env:ACU_HOME
 $oldChain=$env:SLIDEHAND_CHAIN
-foreach ($case in 'editor','success','ready','move','timeout','invalid','cancel'){
+foreach ($case in 'editor','success','replace','ambiguous','ready','move','timeout','invalid','cancel'){
     $folder=Join-Path $base $case
     New-Item -ItemType Directory -Path $folder | Out-Null
     $env:ACU_HOME=$folder
@@ -84,6 +84,8 @@ foreach ($case in 'editor','success','ready','move','timeout','invalid','cancel'
         $log=[string](Get-Content "$folder/received" -Raw -ErrorAction SilentlyContinue)
         $actual="$log|$($result.error.code)|$($result.batch.verified -join ',')"
         $expected=@{success='ABC||1,2,3';ready='|already_ready|';move='A|stale_observation|1';timeout='AB|outcome_unknown|1';invalid='|invalid_chain|';cancel='A|user_cancelled|1'}
+        $expected.replace='ABC||1,2,3'
+        $expected.ambiguous='A|outcome_unknown|'
         if ($actual -cne $expected[$case]){throw "$case $actual $($result|ConvertTo-Json -Depth 6)"}
         if ($case -eq 'timeout' -and $result.error.retryable -ne $false){throw 'Retry must be blocked'}
         "$case $actual ${elapsed}ms"

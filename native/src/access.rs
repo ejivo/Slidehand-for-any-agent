@@ -84,6 +84,29 @@ fn retry_navigation(
         live()
     }
 }
+fn native_leaf(e: &Element, id: usize) -> bool {
+    unsafe {
+        if e.CachedControlType().ok() != Some(UIA_ButtonControlTypeId) {
+            return false;
+        }
+        let Ok(handle) = e.CachedNativeWindowHandle() else {
+            return false;
+        };
+        let h = handle.0 as HWND;
+        if h.is_null() || GetParent(h) != id as HWND || !GetWindow(h, GW_CHILD).is_null() {
+            return false;
+        }
+        let mut buf = [0u16; 128];
+        if GetClassNameW(h, buf.as_mut_ptr(), 128) == 0 {
+            return false;
+        }
+        let class = string(&buf);
+        // WinForms also uses BS_OWNERDRAW for ordinary push buttons.
+        let style = GetWindowLongW(h, GWL_STYLE) & 15;
+        (class.eq_ignore_ascii_case("button") && style <= 1)
+            || (class.starts_with("WindowsForms10.BUTTON.") && matches!(style, 0 | 1 | 11))
+    }
+}
 fn walk_with(
     id: usize,
     depth: u64,
@@ -99,6 +122,7 @@ fn walk_with(
             api.ControlViewWalker()?
         };
         let mut todo = vec![(root, Vec::<i32>::new())];
+        let plain = request.is_some() && !raw && changes::Tracker::supported(id);
         let mut out = vec![];
         while let Some((e, path)) = todo.pop() {
             if out.len() >= limit {
@@ -121,7 +145,8 @@ fn walk_with(
                         todo.push((next, sibling));
                     }
                 }
-                if path.len() < depth as usize {
+                if path.len() < depth as usize && !(plain && path.len() == 1 && native_leaf(&e, id))
+                {
                     let child = match request {
                         Some(r) => walker
                             .GetFirstChildElementBuildCache(&e, r)
@@ -184,7 +209,17 @@ fn read_tree(id: usize, a: &Args, cfg: &V, stamp: &str, batch: bool) -> R<V> {
         cfg["uia_max_nodes"].as_u64().unwrap_or(400),
         8000,
     )? as usize;
-    let depth = a.limit("max-depth", cfg["uia_max_depth"].as_u64().unwrap_or(10), 60)?;
+    let mut default_depth = cfg["uia_max_depth"].as_u64().unwrap_or(10);
+    if default_depth == 10 && a.get("max-depth").is_none() {
+        let mut buf = [0u16; 128];
+        unsafe {
+            GetClassNameW(id as HWND, buf.as_mut_ptr(), 128);
+        }
+        if string(&buf).starts_with("Chrome_WidgetWin_") {
+            default_depth = 30;
+        }
+    }
+    let depth = a.limit("max-depth", default_depth, 60)?;
     let mut items = vec![];
     let request = batch
         .then(|| -> R<_> {
@@ -194,6 +229,7 @@ fn read_tree(id: usize, a: &Args, cfg: &V, stamp: &str, batch: bool) -> R<V> {
                 for prop in [
                     UIA_NamePropertyId,
                     UIA_ControlTypePropertyId,
+                    UIA_NativeWindowHandlePropertyId,
                     UIA_BoundingRectanglePropertyId,
                     UIA_IsEnabledPropertyId,
                     UIA_HasKeyboardFocusPropertyId,
@@ -648,6 +684,7 @@ pub fn perform(app: &App, id: usize, a: &Args, obs: &V) -> R<V> {
             return Ok(json!({"action":"select","selected":targets.len(),"window":id}));
         }
         let e = resolve(id, a, obs)?;
+        let bounds = e.CurrentBoundingRectangle().ok();
         guard()?;
         if a.cmd == "set-value" {
             let text = BSTR::from(a.text("value")?);
@@ -682,6 +719,9 @@ pub fn perform(app: &App, id: usize, a: &Args, obs: &V) -> R<V> {
                     .ScrollIntoView()?,
                 _ => return err("invalid_action"),
             }
+        }
+        if let Some(r) = bounds.filter(|r| r.right > r.left && r.bottom > r.top) {
+            app.pulse(r.left.midpoint(r.right), r.top.midpoint(r.bottom));
         }
     }
     Ok(json!({"action":a.cmd,"window":id}))
