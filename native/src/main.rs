@@ -23,7 +23,9 @@ mod gpu;
 mod ipc;
 #[path = "../../overlay-src/src/keyboard_hold.rs"]
 mod keyboard_hold;
+mod lab;
 mod mcp;
+mod memory;
 mod pacing;
 mod session;
 mod vision;
@@ -228,6 +230,7 @@ impl App {
             .unwrap_or_else(|| root.join(".acu-state"));
         let mut cfg = json!({"agent_name":"Agent","overlay":true,"edge_glow":true,"edge_glow_opacity":0.55,"replace_system_cursor":false,"cursor_icon":null,"accent_color":"#339CFF","title_template":"{name} 正在使用你的电脑","cancel_text":"按 Esc 取消","gpu_ocr":"ask","uia_enabled":true,"uia_max_depth":10,"uia_max_nodes":400});
         cfg["capture_overlay"] = json!(false);
+        cfg["page_memory"] = json!(true);
         cfg["action_gap_ms"] = json!(pacing::MIN_MS);
         let file = home.join("config.json");
         if file.exists() {
@@ -250,7 +253,7 @@ impl App {
         match a.cmd.as_str() {
             "doctor" => {
                 return Ok(
-                    json!({"version":env!("CARGO_PKG_VERSION"),"runtime":"rust","overlay_exe":self.overlay().is_file(),"interactive_desktop":desktop::unlocked(),"on_demand_host":self.home.join("rust-task").exists()}),
+                    json!({"version":env!("CARGO_PKG_VERSION"),"api_version":1,"supported_api_versions":[1],"lab":lab::status(self),"runtime":"rust","overlay_exe":self.overlay().is_file(),"interactive_desktop":desktop::unlocked(),"on_demand_host":self.home.join("rust-task").exists(),"page_memory":self.cfg["page_memory"],"memory_limit":memory::LIMIT}),
                 )
             }
             "windows" | "apps" => return desktop::list(a.cmd == "apps"),
@@ -288,6 +291,7 @@ impl App {
                                 json!(v)
                             }
                             "overlay"
+                            | "page_memory"
                             | "edge_glow"
                             | "capture_overlay"
                             | "replace_system_cursor" => match v.as_str() {
@@ -345,6 +349,9 @@ impl App {
             .iter()
             .map(|row| Args::parse(row))
             .collect::<R<Vec<_>>>()?;
+        if steps.iter().any(lab::requested) {
+            return lab::batch(self, &steps, &rows);
+        }
         for s in &mut steps {
             self.action_gap(s)?;
             if a.has("auto-pointer") && matches!(s.cmd.as_str(), "click" | "scroll" | "click-label")

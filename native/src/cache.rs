@@ -8,7 +8,20 @@ fn managed(p: &Path) -> bool {
                 s.strip_prefix("window-")
                     .or_else(|| s.strip_prefix("delta-"))
             })
-            .is_some_and(|id| !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit()))
+            .is_some_and(|id| {
+                let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+                digits(id)
+                    || (p
+                        .file_stem()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with("delta-")
+                        && id.split_once('-').is_some_and(|(win, page)| {
+                            digits(win)
+                                && page.len() == 32
+                                && page.bytes().all(|c| c.is_ascii_hexdigit())
+                        }))
+            })
 }
 pub fn trim(dir: &Path, target: &Path, bytes: u64) -> R<()> {
     if bytes > LIMIT {
@@ -20,7 +33,7 @@ pub fn trim(dir: &Path, target: &Path, bytes: u64) -> R<()> {
         .file_stem()
         .and_then(|s| s.to_str())
         .and_then(|s| s.split_once('-'))
-        .map(|(_, id)| dir.join(format!("window-{id}.png")));
+        .map(|(_, id)| dir.join(format!("window-{}.png", id.split('-').next().unwrap())));
     for entry in fs::read_dir(dir)? {
         let e = entry?;
         let file = e.path();
@@ -65,12 +78,17 @@ mod tests {
             "stop",
             "observation-123.json",
             "saved.png",
+            "0123456789abcdef0123456789abcdef.sqlite3",
             "window-.png",
             "window-a.json",
         ] {
             assert!(!managed(Path::new(name)))
         }
-        for name in ["window-123.json", "window-456.png"] {
+        for name in [
+            "window-123.json",
+            "window-456.png",
+            "delta-4-0123456789abcdef0123456789abcdef.json",
+        ] {
             assert!(managed(Path::new(name)))
         }
     }

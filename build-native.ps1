@@ -28,6 +28,7 @@ function Add-SkillGuides([string]$root, [hashtable]$entries) {
     }
 }
 $win = @{}
+$win['update.ps1']="$base/update.ps1"
 $win['.mcp.json'] = "$base/.mcp.json"
 $win['mcp.json'] = "$base/mcp.json"
 $mac = @{}
@@ -90,5 +91,11 @@ if ((& "$base/cu.exe" doctor | ConvertFrom-Json).version -ne $version) { throw '
 $win['README.md'] = "$base/native/target/windows-package-readme.md"
 [IO.File]::WriteAllText($win['README.md'], [IO.File]::ReadAllText("$base/docs/windows.md").Replace('../assets/slidehand.png','assets/slidehand.png'))
 Write-PluginArchive 'win-x64-gpu' $gpu $version
+$win['LICENSE']="$base/LICENSE"
+$files=@{}
+foreach ($key in $win.Keys) { $files[$key]=(Get-FileHash -LiteralPath $win[$key]).Hash }
+$inventory="$base/native/target/package-files.json"
+@{version=$version;files=$files;gpu=$expected} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $inventory -Encoding utf8
+$win['package-files.json']=$inventory
 Write-PluginArchive 'win-x64' $win $version
 if (!$WindowsOnly) { Write-PluginArchive 'macos-source' $mac $macVersion }

@@ -1,5 +1,7 @@
 # Observe a window
 
+Use delta from the first snapshot when revisiting pages. Apply changes only to the matching base_id you retained, otherwise request a full snapshot. page.known and seen_next are structural hints across sessions. Verify current controls before acting even on a familiar page.
+
 Use the actual ID from `acu_windows`. For MCP use a numeric ID, boolean flags and a string for `find` or `base_id`.
 
 ```json

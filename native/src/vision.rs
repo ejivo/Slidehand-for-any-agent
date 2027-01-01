@@ -353,7 +353,14 @@ fn diff(old: &V, current: &mut V) {
 }
 impl App {
     fn delta(&self, id: usize, a: &Args, s: &mut V) -> R<()> {
-        let file = self.dir.join(format!("delta-{id}.json"));
+        let global = self.dir.join(format!("delta-{id}.json"));
+        let page_file = s["page"]["id"]
+            .as_str()
+            .map(|p| self.dir.join(format!("delta-{id}-{p}.json")));
+        let file = page_file
+            .as_ref()
+            .filter(|_| a.get("base-id").is_none())
+            .unwrap_or(&global);
         let mode = json!([
             a.has("fast"),
             a.get("find"),
@@ -364,7 +371,14 @@ impl App {
             s["screenshot"]["width"],
             s["screenshot"]["height"]
         ]);
-        let previous = read(&file).unwrap_or_default();
+        let mut previous = read(file).unwrap_or_default();
+        if a.get("base-id")
+            .is_some_and(|base| previous["state"]["observation_id"] != base)
+        {
+            if let Some(path) = &page_file {
+                previous = read(path).unwrap_or_default();
+            }
+        }
         let next = json!({"mode":mode,"state":s});
         if previous["mode"] == mode
             && !previous["state"]["observation_id"].is_null()
@@ -376,10 +390,12 @@ impl App {
             s["baseline"] = json!(true)
         }
         let size = serde_json::to_vec(&next)?.len();
-        if cache::trim(&self.dir, &file, size as u64).is_ok() {
-            write(&file, &next)?
-        } else {
-            let _ = fs::remove_file(&file);
+        for path in page_file.iter().chain([&global]) {
+            if cache::trim(&self.dir, path, size as u64).is_ok() {
+                write(path, &next)?
+            } else {
+                let _ = fs::remove_file(path);
+            }
         }
         Ok(())
     }
@@ -1530,6 +1546,12 @@ impl App {
             None
         };
         let (mut state, image) = self.scan(id, a)?;
+        let page = if self.cfg["page_memory"] == true && !a.has("probe") && a.get("find").is_none()
+        {
+            memory::summary(&state)
+        } else {
+            None
+        };
         if compact_report(a) {
             if let Some(nodes) = state
                 .get_mut("uia")
@@ -1539,6 +1561,26 @@ impl App {
             }
         }
         let mut identity = Self::observation_identity(&state);
+        if self.root.join("lab/manifest.json").is_file()
+            && state["uia"]["truncated"] == false
+            && a.get("find").is_none()
+        {
+            let mut buttons = serde_json::Map::new();
+            for n in state["uia"]["elements"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|n| n["control_type"] == "Button")
+            {
+                if let Some(name) = n["name"].as_str().filter(|s| !s.trim().is_empty()) {
+                    buttons
+                        .entry(name)
+                        .and_modify(|v| *v = V::Null)
+                        .or_insert_with(|| json!({"index":n["index"],"rect":n["rect"]}));
+                }
+            }
+            identity["buttons"] = V::Object(buttons);
+        }
         let mut s = view(state, a);
         if let Some(method) = activation {
             if desktop::fg() != id {
@@ -1561,6 +1603,10 @@ impl App {
         self.require()?;
         if !a.has("probe") {
             write(&self.path(id), &identity)?;
+            if let Some(candidate) = page {
+                s["page"] = memory::observe(self, id, &identity["window"]["pid"], candidate)
+                    .unwrap_or_else(|_| json!({"unavailable":true}));
+            }
         }
         if a.has("delta") {
             self.delta(id, a, &mut s)?;

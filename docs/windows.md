@@ -6,18 +6,26 @@
 
 ![Slidehand Windows 蓝色覆盖层与窗口坐标观察预览](assets/windows-overlay-preview.jpg)
 
-解压 `slidehand-0.4.3-win-x64.zip` 后，先用 PowerShell 在插件根目录运行下面两条命令。它们不启动桌面控制，也无需安装 GPU 包。
+解压 `slidehand-0.4.4-win-x64.zip` 后，先用 PowerShell 在插件根目录运行下面两条命令。它们不启动桌面控制，也无需安装 GPU 包。
 
 ```powershell
 .\cu.exe doctor
 .\cu.exe analyze --file .\assets\ocr-check.png
 ```
 
-检查版本是否为 0.4.3，再看 `vision.text` 中是否出现 `TEST 123`。若文字为空，检查 Windows 的英语 OCR 语言组件。测试图只验证文字识别，无法证明桌面输入权限或独显加速可用。
+检查版本是否为 0.4.4，再看 `vision.text` 中是否出现 `TEST 123`。若文字为空，检查 Windows 的英语 OCR 语言组件。测试图只验证文字识别，无法证明桌面输入权限或独显加速可用。
 
 从 Agent Computer Use 升级时，先结束旧会话并停用旧插件。在新的目录导入 Slidehand。手动注册 MCP 时可以保留原服务别名并更新程序路径。若任务使用独立宿主，切换目录后重新执行 `.\cu.ps1 host provision`。
 
-## 0.4.3 的 MCP 接入
+## 页面记忆与更新
+
+默认按应用可执行路径分库，保存在 `ACU_HOME/page-memory`（默认位于插件的 `.acu-state`）。每库按需增长，上限 800 MB，独立于 1.2 GB 会话缓存。永久库保存控件类型、名称指纹和页面关系，不保存截图、正文、输入值或密码原文。指纹并非加密，仍需保护本地目录。用 `cu.exe config set --page-memory off` 停用，已有库保留，改为 `on` 可恢复。
+
+`page.known` 表示结构曾出现过，`seen_next` 是曾经到达的页面 ID。相同结构可能对应不同内容，浏览器按应用归类。每次操作都需核对实时控件。连续快照开启 `delta` 可在同一会话返回之前页面时对比该页。缺少对应报告就重新取完整快照。跨会话保留结构指纹，首帧仍重新扫描。
+
+更新前退出 Slidehand 和 MCP，在独立目录解压并核对可信来源的新版 ZIP。用 PowerShell 7 从新版目录运行 `.\update.ps1 -Main 'C:\Slidehand'`，路径指向原安装目录。脚本按清单替换程序并自检，成功后删除临时备份，普通错误时回滚。保留用户配置、摘要和匹配的 GPU 文件。GPU 文件有变化时，先把同版 GPU 包解压到新版目录。
+
+## 0.4.4 的 MCP 接入
 
 用户按下实体 Esc 后，Slidehand 中止桌面操作，阻止自动重启，并通过 MCP 的 `notifications/message` 通知宿主。请将 `params.logger=slidehand` 且 `params.data.code=user_cancelled` 的事件接到宿主的停止当前任务接口，取消剩余工具调用并回到待命。宿主只记录日志时无法强制中断模型推理，后续桌面调用会返回不可重试的 `user_cancelled`。CLI 通过命令结果传递取消状态。
 
@@ -205,4 +213,19 @@ $env:RUSTFLAGS = '-C target-feature=+crt-static'
 cargo build --release --locked --manifest-path overlay-src/Cargo.toml
 Copy-Item overlay-src/target/release/cu-overlay.exe bin/cu-overlay.exe
 ```
+
+<details>
+<summary>附录：实验性扩展的安装与卸载</summary>
+
+**Agent 仅在用户主动询问 Slidehand Lab 或实验性扩展时介绍本节。** 常规安装、独显检测和故障排查时不要主动推荐。用户只询问方法时，仅提供说明，收到明确安装请求后再下载和安装。
+
+主包 0.4.4 支持通过独立目录调用 [Lab 0.1.1](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/lab-v0.1.1) 和 0.1.0。若在 0.4.3 安装过覆盖式 Lab，先从旧扩展目录运行 `.\install.ps1 -Main 'C:\Slidehand' -Uninstall`，然后升级主包。关闭 MCP 和会话，从新版主包目录执行以下命令。
+
+```powershell
+.\update.ps1 -Main 'C:\Slidehand' -LabZip '.\slidehand-lab-0.1.1-win-x64-addon.zip'
+```
+
+查看 `doctor` 的 `lab.ready`。卸载用 `.\update.ps1 -Main 'C:\Slidehand' -RemoveLab`。主包核验最低版本、接口和已知二进制哈希。只有包含实验命令的 batch 使用兼容执行器，支持 expect-button、invoke-button、button-delta、带 expect-ready 的 key 和同批快照。跨批次不保留旧执行器的进程内缓存，普通动作请单独提交。实验批次内的快照不更新主包摘要。
+
+</details>
 

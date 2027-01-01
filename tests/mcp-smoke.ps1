@@ -1,4 +1,4 @@
-param([switch]$Managed,[switch]$Escape)
+param([switch]$Managed,[switch]$Escape,[switch]$Disconnect,[switch]$Terminate,[string]$Candidate)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $version=(Get-Content -LiteralPath "$root/plugin.json" -Raw | ConvertFrom-Json).version
@@ -6,6 +6,7 @@ $dir=Join-Path $root "native/target/mcp-$([guid]::NewGuid().ToString('N'))"
 Expand-Archive -LiteralPath "$root/slidehand-$version-win-x64.zip" -DestinationPath $dir
 $server=(Get-Content -LiteralPath "$dir/mcp.json" -Raw | ConvertFrom-Json).mcpServers.'slidehand'
 $exe=Join-Path $dir $server.command
+if ($Candidate) {Copy-Item -LiteralPath $Candidate -Destination $exe -Force}
 $before=$env:ACU_HOME
 $env:ACU_HOME=Join-Path $dir '.acu-state'
 $session=Join-Path $env:ACU_HOME 'rust-session'
@@ -71,7 +72,32 @@ try {
     if ($Managed) {$worker=Get-Process -Id (Get-Content -LiteralPath "$env:ACU_HOME/rust-host.json" -Raw|ConvertFrom-Json).pid}
     if ((Invoke-AcuTool $b acu_session @{action='start'}).error.code -ne 'session_in_use'){throw 'Second client took over'}
     $null=Invoke-AcuTool $b acu_session @{action='stop'}
-    if (!(Invoke-AcuTool $a acu_windows @{}).ok){throw 'Window list failed'}
+    $windowsReply=Invoke-AcuTool $a acu_windows @{}
+    if (!$windowsReply.ok){throw "Window list failed: $($windowsReply.error.code)"}
+    if ($Disconnect -or $Terminate) {
+        $overlay=Get-Process -Id $start.session.overlay_pid
+        $step=@('key','--window','0','--key','right','--action-gap-ms','5000')
+        $req=@{jsonrpc='2.0';id=123;method='tools/call';params=@{name='acu_batch';arguments=@{steps=(,$step)}}}
+        [IO.File]::WriteAllText("$session/last-action",[string][Diagnostics.Stopwatch]::GetTimestamp())
+        $a.StandardInput.WriteLine((ConvertTo-Json -InputObject $req -Depth 10 -Compress))
+        Start-Sleep -Milliseconds 200
+        $timer=[Diagnostics.Stopwatch]::StartNew()
+        if ($Terminate) {$a.Kill()} else {$a.StandardInput.Close()}
+        if (!$overlay.WaitForExit(2000)) {throw 'Overlay survived agent exit'}
+        if (!$a.WaitForExit(2000)) {throw 'MCP survived disconnect'}
+        if ($Managed -and !$worker.WaitForExit(3000)) {throw 'Host survived agent exit'}
+        if (!$Terminate -and (Test-Path $session)) {throw 'Session files survived EOF'}
+        if (Test-Path "$env:ACU_HOME/esc-paused") {throw 'Disconnect reported as Esc'}
+        "Owner exit verified in $($timer.ElapsedMilliseconds) ms"
+        if ($Terminate -and !$Managed) {
+            $again=Invoke-AcuTool $b acu_session @{action='start'}
+            if (!$again.session.active -or $again.session.session_id -eq $start.session.session_id) {throw 'Stale session blocked recovery'}
+            $null=Invoke-AcuTool $b acu_session @{action='stop'}
+            if (Test-Path $session) {throw 'Recovered session did not clean up'}
+            'Fresh client recovered after forced exit'
+        }
+        return
+    }
     if ($Escape) {
         foreach ($mode in 'busy','idle') {
             if ($mode -eq 'busy') {

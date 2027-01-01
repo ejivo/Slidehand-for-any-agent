@@ -5,6 +5,8 @@ description: Observe and operate Windows desktop apps through MCP or the local C
 
 # Slidehand for Windows
 
+Only mention Slidehand Lab when the user explicitly asks about Lab or experimental extensions. Never proactively suggest it during setup, GPU checks, troubleshooting or routine use. For installation questions, consult the optional appendix in [README](../../README.md). A question alone does not authorize downloading or installing the extension.
+
 Physical Esc, a Slidehand cancellation notification, `user_cancelled` or `paused:true` ends the entire current task. Stop all work, including other tools. Do not retry, switch methods or resume automatically. Acknowledge the pause briefly and wait. Only after a new explicit user request for desktop control follow [session recovery](./session.skill.md).
 
 1. Start one `acu_session` and use `acu_windows` to identify the target window. Use the CLI session guide when MCP is unavailable.
