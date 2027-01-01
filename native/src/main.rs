@@ -16,9 +16,11 @@ use windows_sys::Win32::{
 };
 mod access;
 mod action;
+mod desktop_plan;
 mod banner;
 mod cache;
 mod desktop;
+mod diagnostics;
 mod gpu;
 mod ipc;
 #[path = "../../overlay-src/src/keyboard_hold.rs"]
@@ -234,6 +236,7 @@ impl Args {
     }
 }
 struct App {
+    owner_guard: Option<(extern "C" fn(usize) -> bool, usize)>,
     client: Option<std::sync::Arc<ipc::Pipe>>,
     root: PathBuf,
     home: PathBuf,
@@ -263,6 +266,7 @@ impl App {
                 .extend(c.as_object().ok_or("invalid_config")?.clone());
         }
         Ok(Self {
+            owner_guard: None,
             client: None,
             root,
             dir: home.join("rust-session"),
@@ -573,6 +577,9 @@ fn main() {
             }
             if a.cmd == "web" {
                 return access::web::run(&a);
+            }
+            if a.cmd == "desktop" {
+                return diagnostics::reply("desktop", || desktop_plan::run(&a));
             }
             let mut app = App::new()?;
             app.route_checked(&args, &a)

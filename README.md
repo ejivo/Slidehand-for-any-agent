@@ -4,9 +4,11 @@
 
 ## 下载与使用
 
-当前分支版本为 Lab 0.2.1。Windows 0.4.5 使用主包控制器，0.4.4 使用 Lab 附带的兼容入口。两种方式都复用主包 CLI 会话。详见 [0.2.1 更新日志](docs/releases/0.2.1.md)。下方链接指向已发布版本。
+[桌面应用执行预览](guides/desktop.md) 支持命令行执行与生成主包 MCP 批次，需具备批次文字核验的 Windows 0.4.5。运行 `.\build-web.ps1 -DesktopPreview` 构建独立预览包。
 
-[Lab 0.2.0 附属包与校验清单](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/lab-v0.2.0) · [Windows 主包 0.4.4](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/v0.4.4)
+当前分支版本为 [Lab 0.2.2](docs/releases/0.2.2.md)。使用 Windows 主包 0.4.7 可启用 Lab 优先执行。
+
+[Lab 0.2.2 附属包与校验清单](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/lab-v0.2.2) · [Windows 主包 0.4.7](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/v0.4.7)
 
 在已打开的 Edge 页面上读取正文、定位按钮和链接，执行后核验页面变化。后台模式仅支持读取指定窗口，不抢焦点。详见[中文接入指南](guides/package-web.md)和[接口与测试记录](guides/web.md)。
 

@@ -457,7 +457,9 @@ pub(crate) fn run(a: &Args) -> R<V> {
     }
     let _lock = lock(&app.home.join("rust.lock"))?;
     app.check_pause(a)?;
-    if !read(&app.dir.join("session.json"))?["mcp_owner"].is_null() {
+    let session = read(&app.dir.join("session.json"))?;
+    desktop_plan::check_permission(&session)?;
+    if !session["mcp_owner"].is_null() {
         return err("session_in_use");
     }
     let id = a.hwnd()?;

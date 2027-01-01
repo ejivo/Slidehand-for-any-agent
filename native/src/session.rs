@@ -107,6 +107,9 @@ impl App {
         Ok(())
     }
     pub fn require(&self) -> R<()> {
+        if self.owner_guard.is_some_and(|(check, context)| !check(context)) {
+            return err("host_cancelled");
+        }
         if self.client.as_ref().is_some_and(|p| !p.connected()) {
             return err("client_disconnected");
         }

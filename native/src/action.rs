@@ -127,7 +127,7 @@ fn mouse(flags: u32, data: i32) -> R<()> {
         },
     })
 }
-fn hit(id: usize, p: (i32, i32)) -> R<()> {
+pub(super) fn hit(id: usize, p: (i32, i32)) -> R<()> {
     unsafe {
         if GetAncestor(WindowFromPoint(POINT { x: p.0, y: p.1 }), GA_ROOT) as usize != id {
             return err("point_obstructed");
@@ -135,7 +135,7 @@ fn hit(id: usize, p: (i32, i32)) -> R<()> {
         Ok(())
     }
 }
-fn cursor() -> R<(i32, i32)> {
+pub(super) fn cursor() -> R<(i32, i32)> {
     let mut p = POINT::default();
     if unsafe { GetCursorPos(&mut p) } == 0 {
         return err("cursor_unavailable");
@@ -211,6 +211,117 @@ impl Drop for MotionTimer {
     }
 }
 
+fn motion_steps(distance: f64) -> u32 {
+    ((85.0 + distance * 0.36) / 4.0).ceil() as u32
+}
+fn ease(t: f64) -> f64 {
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn confirm_frame(
+    start: (i32, i32),
+    expected: (i32, i32),
+    mut read: impl FnMut() -> R<(i32, i32)>,
+    mut wait: impl FnMut(),
+) -> R<()> {
+    for attempt in 0..=3 {
+        let actual = read()?;
+        if actual == expected {
+            return Ok(());
+        }
+        if actual != start {
+            return err("cursor_moved");
+        }
+        if attempt < 3 {
+            wait();
+        }
+    }
+    err("input_blocked")
+}
+
+#[test]
+fn motion_readback() {
+    let a = (0, 0);
+    let b = (1, 0);
+    let mut samples = [a, a, b].into_iter();
+    assert!(confirm_frame(a, b, || Ok(samples.next().unwrap()), || {}).is_ok());
+    assert_eq!(
+        confirm_frame(a, b, || Ok(a), || {})
+            .unwrap_err()
+            .to_string(),
+        "input_blocked"
+    );
+    assert_eq!(
+        confirm_frame(a, b, || Ok((2, 0)), || panic!())
+            .unwrap_err()
+            .to_string(),
+        "cursor_moved"
+    );
+}
+
+// Advance at most one sample per tick even after a scheduling stall.
+pub(super) fn approach(p: (i32, i32), guard: impl Fn() -> R<()>) -> R<()> {
+    let start = cursor()?;
+    if start == p {
+        return guard();
+    }
+    let dx = p.0 as f64 - start.0 as f64;
+    let dy = p.1 as f64 - start.1 as f64;
+    let steps = motion_steps(dx.hypot(dy));
+    let timer = MotionTimer::new();
+    let mut fallback_error = None;
+    let mut previous = start;
+    for i in 1..=steps {
+        let tick = Instant::now();
+        let t = ease(i as f64 / steps as f64);
+        let next = (
+            start.0 + (dx * t).round() as i32,
+            start.1 + (dy * t).round() as i32,
+        );
+        if next != previous {
+            guard()?;
+            if cursor()? != previous {
+                return err("cursor_moved");
+            }
+            if let Err(e) = move_cursor(next, &mut fallback_error) {
+                if e.to_string() != "input_blocked" {
+                    return Err(e);
+                }
+            }
+            if let Err(e) = confirm_frame(previous, next, cursor, || {
+                timer.sleep(Duration::from_millis(2))
+            }) {
+                guard()?;
+                if previous != start && e.to_string() == "input_blocked" {
+                    return err("motion_stalled");
+                }
+                return Err(e);
+            }
+            previous = next;
+        }
+        if i < steps {
+            timer.sleep(Duration::from_millis(4).saturating_sub(tick.elapsed()));
+        }
+    }
+    guard()?;
+    if cursor()? != p {
+        return err("cursor_moved");
+    }
+    Ok(())
+}
+#[test]
+fn approach_has_bounded_steps() {
+    for distance in [1., 80., 512., 1920., 3840., 7680.] {
+        let n = motion_steps(distance);
+        let mut prev = 0.;
+        for i in 1..=n {
+            let point = (distance * ease(i as f64 / n as f64)).round();
+            assert!((0.0..=17.0).contains(&(point - prev)));
+            prev = point;
+        }
+        assert_eq!(prev, distance);
+    }
+}
 fn glide(p: (i32, i32), duration: Option<u64>, guard: &impl Fn() -> R<()>) -> R<()> {
     let (x, y) = cursor()?;
     if (x, y) == p {
@@ -564,7 +675,18 @@ impl App {
             if automatic && desktop::is_settings(original, id) {
                 return fallback();
             }
-            if let Err(error) = glide(p, None, &guard) {
+            if self.owner_guard.is_some() {
+                let origin = cursor()?;
+                if let Err(e) = approach(p, &guard) {
+                    if e.to_string() == "input_blocked" && cursor()? == origin && !a.has("dry-run") {
+                        guard()?;
+                        valid()?;
+                        hit(id,p)?;
+                        return err("lab_declined_before_input");
+                    }
+                    return Err(e);
+                }
+            } else if let Err(error) = glide(p, None, &guard) {
                 let unavailable = error.to_string() == "input_blocked"
                     || error
                         .downcast_ref::<CommandError>()
@@ -602,6 +724,8 @@ impl App {
                         (MOUSEEVENTF_WHEEL, vertical),
                     ] {
                         if delta != 0 {
+                            guard()?;
+                            if cursor()? != p { return err("cursor_moved"); }
                             mouse(flag, delta)?;
                         }
                     }
