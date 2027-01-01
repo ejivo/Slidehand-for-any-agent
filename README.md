@@ -4,6 +4,8 @@
 
 ## 下载与使用
 
+当前分支版本为 Lab 0.2.1。Windows 0.4.5 使用主包控制器，0.4.4 使用 Lab 附带的兼容入口。两种方式都复用主包 CLI 会话。详见 [0.2.1 更新日志](docs/releases/0.2.1.md)。下方链接指向已发布版本。
+
 [Lab 0.2.0 附属包与校验清单](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/lab-v0.2.0) · [Windows 主包 0.4.4](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/v0.4.4)
 
 在已打开的 Edge 页面上读取正文、定位按钮和链接，执行后核验页面变化。后台模式仅支持读取指定窗口，不抢焦点。详见[中文接入指南](guides/package-web.md)和[接口与测试记录](guides/web.md)。
@@ -12,7 +14,7 @@
 
 ## 从源码构建
 
-准备 Rust MSVC 工具链和 Windows SDK，在分支源码根目录运行 `.\build-web.ps1 -MainArchive .\slidehand-0.4.4-win-x64.zip`，生成扩展 ZIP 和 SHA-256 清单。
+准备 Rust MSVC 工具链和 Windows SDK，在分支源码根目录运行 `.\build-web.ps1 -MainArchive .\slidehand-0.4.5-win-x64.zip`，生成扩展 ZIP 和 SHA-256 清单。构建时从可信的 0.4.5 主包提取控制器，运行时最低支持 0.4.4。
 
 ## 历史实验 · 本地连续操作与控件树
 

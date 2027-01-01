@@ -1,6 +1,6 @@
 #requires -Version 7.4
 using namespace System.Windows.Automation
-param([Parameter(Mandatory)][string]$Main,[Parameter(Mandatory)][long]$Window,[ValidateRange(1,2147483647)][int]$ReadOnlyPid)
+param([Parameter(Mandatory)][string]$Main,[Parameter(Mandatory)][long]$Window,[ValidateRange(1,2147483647)][int]$ReadOnlyPid,[switch]$ProviderOnly)
 $ErrorActionPreference='Stop'
 [Console]::InputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 $homePath=if ($env:ACU_HOME) {$env:ACU_HOME} else {Join-Path $Main '.acu-state'}
@@ -61,6 +61,10 @@ function Assert-Session {
         if ($browserProcess.HasExited -or ![WebWindow]::Matches([IntPtr]$Window,$ReadOnlyPid)) {throw 'window_changed'}
     } elseif ([WebWindow]::GetForegroundWindow().ToInt64() -ne $Window) {throw 'activation_failed'}
     if (![WebWindow]::Unlocked()) {throw 'desktop_locked'}
+    if ($script:chainClock) {
+        if ($script:pending.IsCompleted -and ($script:pending.IsFaulted -or $null -eq $script:pending.Result)) {throw 'client_disconnected'}
+        if ($script:chainClock.ElapsedMilliseconds -ge 30000) {throw 'chain_timeout'}
+    }
 }
 function Get-Identity($node) { $node.GetRuntimeId() -join ',' }
 $desc=[TreeScope]::Descendants
@@ -86,7 +90,7 @@ function Find-Document([switch]$Outer) {
 }
 function Get-Target($node) {
     $info=$node.Current
-    if ($info.IsOffscreen -or !$info.IsEnabled -or $info.IsPassword -or !$node.GetCurrentPropertyValue([AutomationElement]::IsInvokePatternAvailableProperty)) {return}
+    if ($info.IsOffscreen -or !$info.IsEnabled -or $info.IsPassword -or (!$ProviderOnly -and !$node.GetCurrentPropertyValue([AutomationElement]::IsInvokePatternAvailableProperty))) {return}
     $label=$info.Name
     if ([string]::IsNullOrWhiteSpace($label) -or $label.Length -gt 160) {return}
     $r=$info.BoundingRectangle
@@ -97,11 +101,16 @@ function Find-Label($doc,[string]$label) {
     $names=[PropertyCondition]::new([AutomationElement]::NameProperty,$label)
     $doc.FindAll($desc,[AndCondition]::new($controlFilter,$names))
 }
+function Assert-InputMode($mode) {
+    if ($mode -isnot [string] -or $mode -cnotin 'auto','uia','mouse','enter','space') {throw 'invalid_input'}
+    if (!$ProviderOnly -and $mode -notin 'auto','uia') {throw 'main_controller_required'}
+}
 function Invoke-LiveRequest($request) {
     if ($ReadOnlyPid -and ($request.op -isnot [string] -or $request.op -cne 'read' -or $request.pin -isnot [bool] -or !$request.pin)) {throw 'read_only'}
     Assert-Session
     $cfg=if ([IO.File]::Exists("$homePath/config.json")) {Read-Record "$homePath/config.json"} else {@{}}
     if ($cfg.uia_enabled -eq $false) {throw 'uia_unavailable'}
+    if ($request.op -ceq 'chain') {throw 'main_controller_required'}
     if ($request.op -in 'scan','read') {
         $script:prior=$null
         for ($n=0;$n -lt 10;$n++) {
@@ -143,8 +152,9 @@ function Invoke-LiveRequest($request) {
     }
     if ($request.op -ne 'invoke') {throw 'invalid_operation'}
     if (!$prior -or $request.observation_id -cne $prior.stamp -or $request.index -isnot [long] -or $request.index -lt 0 -or $request.index -ge $prior.keys.Count) {throw 'stale_observation'}
+    if ($request.ContainsKey('input')) { Assert-InputMode $request.input }
     $target=$prior.keys[$request.index]
-    if ($target.name -cne $request.text) {throw 'stale_observation'}
+    if ($request.text -isnot [string] -or ![string]::Equals($target.name,$request.text,[StringComparison]::Ordinal)) {throw 'stale_observation'}
     if (@($prior.keys | Where-Object { $_.name -ceq $target.name }).Count -gt 1) {throw 'ambiguous_label'}
     $expected=$request.expect
     $navigation=$request.ContainsKey('expect_title')
@@ -174,7 +184,7 @@ function Invoke-LiveRequest($request) {
     $node=$found[0]
     $live=Get-Target $node
     if (!$live -or $live.key -ne $target.key -or $live.rect -ne $target.rect -or $live.role -ne $target.role -or $live.name -cne $target.name) {throw 'stale_observation'}
-    $pattern=$node.GetCurrentPattern([InvokePattern]::Pattern)
+
     $point=[Windows.Point]::new($live.x,$live.y)
     $hit=[AutomationElement]::FromPoint($point)
     for ($n=0;$n -lt 12 -and $hit -and (Get-Identity $hit) -ne $live.key;$n++) {
@@ -183,11 +193,21 @@ function Invoke-LiveRequest($request) {
     if (!$hit -or (Get-Identity $hit) -ne $live.key) {throw 'point_obstructed'}
     Assert-Session
     $script:prior=$null
-    $script:dispatched=$true
     $script:verifiedTick=0
-    try {$pattern.Invoke()} finally {
-        $tick=[Diagnostics.Stopwatch]::GetTimestamp()
-        [IO.File]::WriteAllText("$dir/last-action","$tick")
+    try {
+        if ($ProviderOnly) {
+            $route=Invoke-MainControl ($request.input ?? 'auto') $node $live
+        } else {
+            $pattern=$node.GetCurrentPattern([InvokePattern]::Pattern)
+            $route='uia'
+            $script:dispatched=$true
+            $pattern.Invoke()
+        }
+    } finally {
+        if ($script:dispatched) {
+            $tick=[Diagnostics.Stopwatch]::GetTimestamp()
+            [IO.File]::WriteAllText("$dir/last-action","$tick")
+        }
     }
     if ($session.overlay_visible) {[WebWindow]::Pulse($session.pid,$live.x,$live.y)}
     $watch=[Diagnostics.Stopwatch]::StartNew()
@@ -198,13 +218,17 @@ function Invoke-LiveRequest($request) {
             if ($navigation) {$doc=Find-Document}
             if ($doc -and (!$navigation -or $doc.Current.Name -ceq $title)) {
                 $next=@(Find-Label $doc $expected)
-                if ($next.Count -eq 1 -and ($confirmed=Get-Target $next[0]) -and $confirmed.name -ceq $expected) {
+                if ($next.Count -eq 1 -and ($confirmed=Get-Target $next[0]) -and [string]::Equals($confirmed.name,$expected,[StringComparison]::Ordinal)) {
                     Assert-Session
                     $script:verifiedKey=$confirmed.key
                     $script:verifiedLabel=$expected
                     $script:verifiedDoc=Get-Identity $doc
+                    if ($script:chainClock) {
+                        $script:verifiedTarget=$confirmed
+                        $script:verifiedTitle=$doc.Current.Name
+                    }
                     $script:verifiedTick=$tick
-                    return @{ok=$true;verified=$true;label=$expected;navigated=$navigation}
+                    return @{ok=$true;verified=$true;label=$expected;input=$route;navigated=$navigation}
                 }
             }
         } catch [ElementNotAvailableException] {
@@ -214,25 +238,37 @@ function Invoke-LiveRequest($request) {
     } while ($watch.ElapsedMilliseconds -lt $timeout)
     throw 'outcome_unknown'
 }
-$prior=$null
-$verifiedTick=0
-while (!$overlay.HasExited) {
-    $line=[WebWindow]::ReadRequest()
-    while (!$line.Wait(25)) {
-        if ($overlay.HasExited -or [IO.File]::Exists("$dir/stop") -or [IO.File]::Exists("$dir/cancel")) {exit}
+function Start-LabWorker([scriptblock]$Dispatch) {
+    $script:prior=$null
+    $script:verifiedTick=0
+    $script:pending=$null
+    while (!$overlay.HasExited) {
+        $line=$script:pending ?? [WebWindow]::ReadRequest()
+        $script:pending=$null
+        while (!$line.Wait(25)) {
+            if ($overlay.HasExited -or [IO.File]::Exists("$dir/stop") -or [IO.File]::Exists("$dir/cancel")) {exit}
+        }
+        if ($null -eq $line.Result) {break}
+        $script:dispatched=$false
+        $script:progress=$null
+        $lock=$null
+        try {
+            $req=$line.Result | ConvertFrom-Json -AsHashtable -Depth 5
+            $lock=[IO.File]::Open("$homePath/rust.lock",'OpenOrCreate','ReadWrite','ReadWrite')
+            $lock.Lock(0,[long]::MaxValue)
+            $result=& $Dispatch $req
+        } catch {
+            $reason=$_.Exception.Message
+            if ($script:dispatched -and $reason -notin 'user_cancelled','client_disconnected') {$reason='outcome_unknown'}
+            $result=@{ok=$false;error=$reason;retryable=$false}
+            if ($script:progress) {
+                $result.completed=$script:progress.completed
+                $result.step=$script:progress.step
+                $result.dispatched=$script:dispatched
+            }
+        } finally {if ($lock) {$lock.Dispose()}}
+        [Console]::WriteLine(($result | ConvertTo-Json -Depth 6 -Compress))
+        if ($result.error -in 'client_disconnected','user_cancelled') {break}
     }
-    if ($null -eq $line.Result) {break}
-    $dispatched=$false
-    $lock=$null
-    try {
-        $req=$line.Result | ConvertFrom-Json -AsHashtable -Depth 5
-        $lock=[IO.File]::Open("$homePath/rust.lock",'OpenOrCreate','ReadWrite','ReadWrite')
-        $lock.Lock(0,[long]::MaxValue)
-        $result=Invoke-LiveRequest $req
-    } catch {
-        $reason=$_.Exception.Message
-        if ($dispatched -and $reason -ne 'user_cancelled') {$reason='outcome_unknown'}
-        $result=@{ok=$false;error=$reason;retryable=$false}
-    } finally {if ($lock) {$lock.Dispose()}}
-    [Console]::WriteLine(($result | ConvertTo-Json -Depth 6 -Compress))
 }
+if (!$ProviderOnly) {Start-LabWorker -Dispatch ${function:Invoke-LiveRequest}}

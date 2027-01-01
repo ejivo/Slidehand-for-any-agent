@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Slidehand Lab Web Fixture 键鼠核验</title>
+<button style="margin:90px;padding:24px;font-size:26px">开始核验</button>
+<script>
+const b=document.querySelector('button');
+let mode='',i=0;
+b.onpointerdown=()=>mode='mouse';
+b.onkeydown=e=>mode=e.code;
+b.onclick=e=>{
+  if(!e.isTrusted || mode!==['mouse','Enter','Space'][i]) {b.textContent='操作方式不符 '+mode;return}
+  b.textContent=['确认回车','确认空格','三步通过'][i++];
+  mode='';
+};
+</script>

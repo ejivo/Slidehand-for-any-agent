@@ -1,6 +1,20 @@
 #requires -Version 7.0
-param([switch]$Accessible,[switch]$ReadOnly,[switch]$Managed,[switch]$Compare,[switch]$NetTest,[switch]$Live,[switch]$Escape,[switch]$Tab,[switch]$Navigation,[switch]$Chinese,[switch]$Rare,[ValidateRange(1,[long]::MaxValue)][long]$FlightWindow,[switch]$LocalFlight,[switch]$Cover,[switch]$CheckBackground,[ValidateRange(1,50)][int]$Rounds=1,[string]$MainZip="$PSScriptRoot/../../Slidehand-for-any-agent/slidehand-0.4.4-win-x64.zip")
+param([switch]$Accessible,[switch]$ReadOnly,[switch]$Managed,[switch]$Compare,[switch]$NetTest,[switch]$Live,[switch]$Escape,[switch]$Tab,[switch]$Navigation,[switch]$Chinese,[switch]$Controller,[switch]$Physical,[switch]$Chain,[ValidateSet('unknown','cancel','disconnect')][string]$ChainStop,[switch]$Rare,[ValidateRange(1,[long]::MaxValue)][long]$FlightWindow,[switch]$LocalFlight,[switch]$Cover,[switch]$CheckBackground,[ValidateRange(1,50)][int]$Rounds=1,[string]$MainZip="$PSScriptRoot/../../Slidehand-for-any-agent/slidehand-0.4.4-win-x64.zip")
 $ErrorActionPreference='Stop'
+if ($Physical) {
+    if ($ReadOnly -or $FlightWindow -or $LocalFlight -or $Chain -or $ChainStop -or $Chinese -or $Rare -or $Navigation -or $NetTest -or $Compare -or $CheckBackground) {throw '物理输入测试只能使用独立的本地键鼠测试页'}
+    $Controller=$Tab=$true
+}
+if ($ChainStop) {$Chain=$true}
+if ($Chain) {
+    if ($Rare) {throw 'Invalid chain fixture'}
+    $Controller=$true
+    $Chinese=$true
+}
+if ($Controller) {
+    if ($NetTest) {throw 'Controller requires Live mode'}
+    $Live=$true
+}
 if ($Rare) {$Chinese=$true}
 if ($Chinese) {
     if ($Compare -or $NetTest -or $Navigation -or $ReadOnly) {throw '中文压力测试参数冲突'}
@@ -31,6 +45,34 @@ if ($FlightWindow) {
 try {
     Expand-Archive -LiteralPath $MainZip -DestinationPath $main
     $cu="$main\cu.exe"
+    $version=(Get-Content -LiteralPath "$main/plugin.json" -Raw | ConvertFrom-Json).version
+    $legacy=$Controller -and $version -eq '0.4.4'
+    if ($legacy) {
+        $adapter="$root/host-0.4.4.ps1"
+        if (!(Test-Path -LiteralPath "$root/lab.exe")) {
+            $adapter="$temp/host-0.4.4.ps1"
+            Copy-Item -LiteralPath "$base/release/host-0.4.4.ps1" -Destination $adapter
+            Copy-Item -LiteralPath "$root/web-live.ps1" -Destination $temp
+        }
+        if (!(Test-Path -LiteralPath $adapter -PathType Leaf)) {throw '缺少 0.4.4 兼容入口，请先构建 Lab'}
+        Write-Host '使用原版 0.4.4 主包和 Lab 随包兼容入口'
+    } elseif ($Controller) {
+        if (!(Test-Path -LiteralPath "$main/lab-host.ps1" -PathType Leaf)) {throw '主包缺少控制器'}
+        function Assert-LabRejected([string]$reason) {
+            try { & "$main/cu.ps1" lab --window 123 }
+            catch {
+                if ($_.Exception.Message -ne $reason) {throw}
+                return
+            }
+            throw "主包未拦截 $reason"
+        }
+        Assert-LabRejected 'lab_not_installed'
+        [void][IO.Directory]::CreateDirectory("$main/lab-web")
+        [IO.File]::WriteAllText("$main/lab-web/web-live.ps1","throw 'unexpected_provider_execution'")
+        Assert-LabRejected 'lab_incompatible'
+        Copy-Item -LiteralPath "$root/web-live.ps1" -Destination "$main/lab-web/web-live.ps1"
+        Write-Host '已验证主包拒绝缺失和不匹配的 Lab 组件'
+    }
     if ($Managed) {
         $name=(& $cu host status | ConvertFrom-Json).host.task
         if (!$name -or (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue)){throw 'Existing task'}
@@ -50,6 +92,7 @@ try {
         $page=[uri]::new((Get-Item "$PSScriptRoot/web.html").FullName)
         if ($Navigation) {$page=[uri]::new((Get-Item "$PSScriptRoot/web-list.html").FullName)}
         $titlePattern='*Slidehand Lab Web Fixture*'
+        if ($Physical) {$page=[uri]::new((Get-Item "$PSScriptRoot/web-input.html").FullName)}
         if ($Chinese) {
             $page=[uri]::new((Get-Item "$PSScriptRoot/web-zh.html").FullName)
             $titlePattern='*中文压力测试｜工单大厅*'
@@ -92,6 +135,7 @@ try {
         }
         $options=@()
         if ($Cover) {$options+='-CheckBackground'}
+        if ($Controller) {$options+='-Controller'}
         & "$PSHOME/pwsh.exe" -NoProfile -File $PSCommandPath -MainZip $MainZip -FlightWindow $id -Rounds 3 @options
         if ($LASTEXITCODE) {throw 'Attachment failed'}
         $retained=(& $cu windows | ConvertFrom-Json).windows | Where-Object {$_.id -eq $id -and $_.pid -eq $edge.Id -and $_.title -like $titlePattern}
@@ -129,22 +173,26 @@ try {
         }
     }
     if ($Live) {
-        $samples=@{scan=[Collections.Generic.List[long]]::new();invoke=[Collections.Generic.List[long]]::new();read=[Collections.Generic.List[long]]::new()}
+        $samples=@{chain=[Collections.Generic.List[long]]::new();scan=[Collections.Generic.List[long]]::new();invoke=[Collections.Generic.List[long]]::new();read=[Collections.Generic.List[long]]::new()}
         $psi=[Diagnostics.ProcessStartInfo]::new('pwsh')
         $psi.UseShellExecute=$false
         $psi.CreateNoWindow=$true
         $psi.RedirectStandardInput=$psi.RedirectStandardOutput=$true
         $psi.StandardInputEncoding=$psi.StandardOutputEncoding=[Text.UTF8Encoding]::new($false)
-        foreach ($arg in '-NoProfile','-File',"$root/web-live.ps1",'-Main',$main,'-Window',"$id") {$psi.ArgumentList.Add($arg)}
+        $arguments=if ($legacy) { @('-NoProfile','-File',$adapter,'-LegacyMain',$main,'-Window',"$id") }
+            elseif ($Controller) { @('-NoProfile','-File',"$main/cu.ps1",'lab','--window',"$id") }
+            else { @('-NoProfile','-File',"$root/web-live.ps1",'-Main',$main,'-Window',"$id") }
+        foreach ($arg in $arguments) {$psi.ArgumentList.Add($arg)}
         if ($FlightWindow -and $background) {
-            $psi.ArgumentList.Add('-ReadOnlyPid')
+            $psi.ArgumentList.Add($(if ($Controller -and !$legacy) {'--read-only-pid'} else {'-ReadOnlyPid'}))
             $psi.ArgumentList.Add("$($win.pid)")
         }
         function Send-Web($request) {
             $watch=[Diagnostics.Stopwatch]::StartNew()
-            $worker.StandardInput.WriteLine(($request | ConvertTo-Json -Compress))
+            $worker.StandardInput.WriteLine(($request | ConvertTo-Json -Compress -Depth 6))
             $reply=$worker.StandardOutput.ReadLineAsync()
-            if (!$reply.Wait(7000) -or !$reply.Result) {throw 'No live response'}
+            $budget=if ($request.op -eq 'chain') {35000} else {7000}
+            if (!$reply.Wait($budget) -or !$reply.Result) {throw 'No live response'}
             $r=$reply.Result | ConvertFrom-Json
             if ($r.ok) {$samples[$request.op].Add($watch.ElapsedMilliseconds)}
             if ($Rounds -eq 1 -or (!$r.ok -and $r.error -ne 'stale_observation')) {Write-Host "$($request.op) $($watch.ElapsedMilliseconds) ms $($r.error) $($r.label)"}
@@ -155,12 +203,30 @@ try {
             if ($FlightWindow) {
                 if ($CheckBackground) {
                     if (!$background) {throw 'Expected background mode'}
-                    foreach ($op in 'invoke','scan','read') {
+                    foreach ($op in 'invoke','scan','read','chain') {
                         if ((Send-Web @{op=$op}).error -ne 'read_only') {throw 'Read-only guard failed'}
                     }
                 }
                 . "$PSScriptRoot/flight.ps1"
                 return
+            } elseif ($Physical) {
+                $s=Send-Web @{op='scan'}
+                $row=$s.controls | Where-Object {$_[2] -ceq '开始核验'}
+                if (!$row) {throw "Fixture not found $($s.error)"}
+                $r=Send-Web @{op='chain';observation_id=$s.observation_id;index=$row[0];steps=@(
+                    @{text='开始核验';input='mouse';expect='确认回车'}
+                    @{text='确认回车';input='enter';expect='确认空格'}
+                    @{text='确认空格';input='space';expect='三步通过'}
+                )}
+                if (!$r.verified -or ($r.inputs -join ',') -ne 'mouse,enter,space') {
+                    $actual=Send-Web @{op='scan'}
+                    throw "Input failed $($r | ConvertTo-Json -Compress) $($actual.controls | ConvertTo-Json -Compress)"
+                }
+                Write-Host 'Mouse, Enter and Space verified'
+                return
+            } elseif ($Chain) {
+                . "$PSScriptRoot/web-chain.ps1"
+                if ($ChainStop) {return}
             } elseif ($Rare) {
                 . "$PSScriptRoot/web-rare.ps1"
             } elseif ($Chinese) {
@@ -203,7 +269,7 @@ try {
             }
             Write-Host "First scan $($samples.scan[0]) ms"
             $samples.scan.RemoveAt(0)
-            foreach ($op in 'scan','invoke') {
+            foreach ($op in 'scan','invoke','chain') {
                 $times=@($samples[$op] | Sort-Object)
                 if ($times.Count) {Write-Host "$op n=$($times.Count) median=$($times[[math]::Ceiling($times.Count*0.50)-1]) p95=$($times[[math]::Ceiling($times.Count*0.95)-1]) max=$($times[-1]) ms"}
             }

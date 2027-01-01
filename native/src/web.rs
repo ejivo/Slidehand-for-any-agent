@@ -548,6 +548,7 @@ pub(crate) fn run(a: &Args) -> R<V> {
 fn requires_main() {
     assert!(!host_version("0.4.3"));
     assert!(host_version("0.4.4"));
+    assert!(host_version("0.4.5"));
     assert!(host_version("0.4.10"));
     assert!(!host_version("0.4.4-dev"));
 }

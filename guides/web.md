@@ -1,5 +1,36 @@
 # 当前页面的浏览器操作实验
 
+## Lab 0.2.1 的主包调度
+
+主包 0.4.4 在 Lab 解压目录运行 `pwsh -NoProfile -File .\host-0.4.4.ps1 -LegacyMain 'C:\Slidehand' -Window 123`，后台只读时追加 `-ReadOnlyPid 456`。替换主包路径和窗口、进程编号。此入口只接受 0.4.4。
+
+主包 0.4.5 将 Lab 的 `web-live.ps1` 放入主包的 `lab-web` 子目录。启动主包 CLI 会话后，用 PowerShell 7.4 或更高版本运行以下命令。123 需换成前台浏览器窗口编号。
+
+```powershell
+pwsh -NoProfile -File .\cu.ps1 lab --window 123
+```
+
+主包验证并加载组件，管理连续操作的顺序和输入方式。Lab 查找和核验当前页面的按钮、链接，不另开会话。保持标准输入打开，逐行发送 JSON，每次等回复后再发下一条。下面对应本地 `tests/web-input.html`，用扫描结果替换快照编号和首步索引。
+
+```jsonl
+{"op":"scan"}
+{"op":"chain","observation_id":"替换为扫描返回值","index":0,"steps":[{"text":"开始核验","input":"mouse","expect":"确认回车"},{"text":"确认回车","input":"enter","expect":"确认空格"},{"text":"确认空格","input":"space","expect":"三步通过"}]}
+```
+
+单步 `invoke` 和连续操作的每一步都支持 `input`。默认 `auto` 在控件支持 InvokePattern 时使用 UIA，缺少该模式时选择鼠标。可指定 `uia` 或 `mouse`。仅当目标已有键盘焦点时可指定 `enter` 或 `space`，空格仅限按钮。需要 UIA 能定位目标，窗口失焦、目标被遮挡或无法核实时停止。已派发的操作不会改用其他方式重试。
+
+连续操作允许 2 至 12 步，下一步的 `text` 必须完整匹配上一步的 `expect`。跨页时填写 `expect_title`。主包先检查整组请求，每步核验通过才继续，执行期间检查 30 秒时限、取消和连接状态。成功返回 `completed` 和实际输入方式 `inputs`。中途失败时查看 `step`、`completed` 和 `dispatched`。收到 `outcome_unknown` 时重新观察，禁止重放。按 Esc 或断开输入流后停止后续操作。
+
+后台读取需追加 `--read-only-pid 456`，将 456 换成目标进程编号。此时只接受 `{"op":"read","pin":true}`。下文旧版独立入口仍支持单步 UIA，键鼠和连续操作需要主包入口。
+
+构建后在 Lab 源码目录或解压目录运行以下测试。默认使用同级主仓库的原版 0.4.4 压缩包，可用 `-MainZip` 指定 0.4.5 压缩包。脚本使用隔离的 Edge 访客窗口，键鼠测试会移动光标并发送按键。
+
+```powershell
+pwsh -NoProfile -File tests/web-current.ps1 -Controller -Chain -Managed -Rounds 2 -Escape
+pwsh -NoProfile -File tests/web-current.ps1 -Physical -Managed
+pwsh -NoProfile -File tests/web-current.ps1 -Controller -LocalFlight -Tab -Cover -Managed
+```
+
 ## 携程查票实测
 
 2027 年 1 月 1 日在 Edge 访客窗口测试深圳至北京单程经济舱。每个日期打开一次携程结果页，在同页交替执行 10 次主包 0.4.4 托管 CLI 快照和 Lab 常驻进程的只读请求 `{"op":"read"}`。主包计时包含 CLI 启动，Lab 已预热。Lab 读取当前文档前 12000 个字符，多文档时只接受唯一可辨别的顶层文档。操作路径仍拒绝多文档。
@@ -65,7 +96,7 @@ pwsh -NoProfile -File .\web-live.ps1 -Main 'C:\Slidehand' -Window 123
 
 ## Rust 命令行入口
 
-以下示例用于从源码构建。在实验分支根目录用 PowerShell 7 运行，保留已发布的附属包和主包可执行文件。已解压 0.2.0 附属包时，可直接将 `$lab` 指向包内的 `lab.exe`。
+以下示例用于从源码构建。在实验分支根目录用 PowerShell 7 运行，保留已发布的附属包和主包可执行文件。已解压 0.2.1 附属包时，可直接将 `$lab` 指向包内的 `lab.exe`。
 
 ```powershell
 cargo build --release --locked --manifest-path native/Cargo.toml

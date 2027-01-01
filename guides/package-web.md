@@ -1,10 +1,10 @@
 # Slidehand Lab · Windows 浏览器加速
 
-0.2.0 实验附属包，适用于 Windows x64、PowerShell 7.4 及以上版本和完整的 Slidehand Windows 主包 0.4.4 或更高兼容版本。已测试 Edge。只注册主包。此版通过 CLI 接入，不支持接管 MCP 已占用的会话。
+0.2.1 实验附属包，适用于 Windows x64、PowerShell 7.4 及以上版本和完整的 Slidehand Windows 主包 0.4.4 或更高兼容版本。已测试 Edge。只注册主包。此版通过 CLI 接入，不支持接管 MCP 已占用的会话。
 
 ## 部署
 
-按随包校验清单核对 ZIP 的 SHA-256。解压至独立目录，例如 `C:\Slidehand-Lab`。不要覆盖主包，也不要交给主包的旧版 Lab 安装入口。升级时退出旧版并完整替换 Lab 目录。主包配置与页面记忆保留在主包的状态目录中。GPU 识别继续使用主包同版附属文件。
+按随包校验清单核对 ZIP 的 SHA-256。解压至独立目录，例如 `C:\Slidehand-Lab`。不要覆盖主包，也不要交给主包的旧版 Lab 安装入口。升级时退出旧版并完整替换 Lab 目录。主包配置与页面记忆保留在主包的状态目录中。GPU 识别沿用主包清单指定的独立组件。主包 0.4.5 使用原生 GPU 0.4.0，已安装的 0.4.4 原生 GPU 包可直接复用。
 
 在 Lab 目录运行以下命令，将主包路径替换为实际目录。各进程使用相同的 ACU_HOME，未设置时使用主包默认状态目录。
 
@@ -16,7 +16,25 @@ $main = 'C:\Slidehand'
 & "$main\cu.exe" windows
 ```
 
-## 当前网页
+## 连续操作
+
+启动主包 CLI 会话后，从 Lab 目录按主包版本选择入口，将 123 替换为浏览器窗口编号。保持标准输入打开，请求示例见 [接口指南](guides/web.md)。
+
+**主包 0.4.4** 使用随包兼容入口。保留主包原文件，不需要升级或覆盖脚本。
+
+```powershell
+pwsh -NoProfile -File .\host-0.4.4.ps1 -LegacyMain $main -Window 123
+```
+
+**主包 0.4.5** 首次接入时把本包的 `web-live.ps1` 放在主包的 `lab-web\web-live.ps1`，然后使用主包入口。
+
+```powershell
+pwsh -NoProfile -File "$main\cu.ps1" lab --window 123
+```
+
+后台只读时，兼容入口追加 `-ReadOnlyPid 456`，主包入口追加 `--read-only-pid 456`。将 456 替换为目标进程编号。
+
+## 独立单步入口
 
 将 123 换成目标窗口编号。保持窗口在前台，启动常驻执行器。每行发送一个 JSON 对象，收到结果后再发下一条。
 
