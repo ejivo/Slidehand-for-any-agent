@@ -23,7 +23,7 @@ use windows_sys::Win32::{
         LibraryLoader::GetModuleHandleW,
         Threading::{CreateMutexW, GetCurrentProcess, OpenProcess, WaitForSingleObject},
     },
-    UI::{HiDpi::*, WindowsAndMessaging::*},
+    UI::{HiDpi::*, Input::*, WindowsAndMessaging::*},
 };
 
 static CANCELLED: AtomicBool = AtomicBool::new(false);
@@ -59,12 +59,37 @@ unsafe extern "system" fn keyboard(code: i32, message: WPARAM, data: LPARAM) -> 
     CallNextHookEx(null_mut(), code, message, data)
 }
 
+fn raw_escape(event: &RAWINPUT) -> bool {
+    if event.header.dwType != RIM_TYPEKEYBOARD || event.header.hDevice.is_null() {
+        return false;
+    }
+    let key = unsafe { event.data.keyboard };
+    key.VKey == 0x1b && matches!(key.Message, WM_KEYDOWN | WM_SYSKEYDOWN)
+}
+
 unsafe extern "system" fn window_proc(
     hwnd: HWND,
     message: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if message == WM_INPUT {
+        let mut event: RAWINPUT = mem::zeroed();
+        let mut size = mem::size_of::<RAWINPUT>() as u32;
+        let bytes = GetRawInputData(
+            lparam as HRAWINPUT,
+            RID_INPUT,
+            (&mut event as *mut RAWINPUT).cast(),
+            &mut size,
+            mem::size_of::<RAWINPUTHEADER>() as u32,
+        );
+        if bytes != u32::MAX
+            && bytes as usize >= mem::size_of::<RAWINPUTHEADER>() + mem::size_of::<RAWKEYBOARD>()
+            && raw_escape(&event)
+        {
+            CANCELLED.store(true, Relaxed);
+        }
+    }
     if message == WM_NCHITTEST {
         return HTTRANSPARENT as LRESULT;
     }
@@ -269,6 +294,17 @@ unsafe fn run(args: &HashMap<OsString, OsString>) -> io::Result<()> {
     let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), instance, 0);
     require(!hook.is_null())?;
     let result = (|| {
+        if let Some(window) = windows.first() {
+            let keyboard = RAWINPUTDEVICE {
+                usUsagePage: 1,
+                usUsage: 6,
+                dwFlags: RIDEV_INPUTSINK,
+                hwndTarget: window.0,
+            };
+            require(
+                RegisterRawInputDevices(&keyboard, 1, mem::size_of::<RAWINPUTDEVICE>() as u32) != 0,
+            )?;
+        }
         require(SetTimer(null_mut(), 0, 12, None) != 0)?;
         for window in &windows {
             ShowWindow(window.0, SW_SHOWNOACTIVATE);
@@ -317,6 +353,23 @@ unsafe fn run(args: &HashMap<OsString, OsString>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_escape_only_accepts_device_keydown() {
+        let mut event: RAWINPUT = unsafe { mem::zeroed() };
+        event.header.dwType = RIM_TYPEKEYBOARD;
+        event.data.keyboard.VKey = 0x1b;
+        event.data.keyboard.Message = WM_KEYDOWN;
+        assert!(!raw_escape(&event));
+        event.header.hDevice = std::ptr::dangling_mut();
+        assert!(raw_escape(&event));
+        event.data.keyboard.Message = WM_KEYUP;
+        assert!(!raw_escape(&event));
+        event.data.keyboard.Message = WM_SYSKEYDOWN;
+        assert!(raw_escape(&event));
+        event.data.keyboard.VKey = 0x41;
+        assert!(!raw_escape(&event));
+    }
 
     #[test]
     fn escape_hook_separates_injected_and_physical_input() {

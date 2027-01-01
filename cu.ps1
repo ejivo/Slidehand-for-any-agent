@@ -3,6 +3,35 @@ if (!(Test-Path -LiteralPath $entry -PathType Leaf)) {
     throw 'Missing cu.exe. Extract the complete Windows Rust package.'
 }
 
+if ($args.Count -gt 0 -and $args[0] -ceq 'turbo') {
+    if ($PSVersionTable.PSVersion.Major -lt 7 -or $args.Count -lt 2) {throw 'Use pwsh 7: ./cu.ps1 turbo session start'}
+    $selected = & $entry config show | ConvertFrom-Json -ErrorAction Stop
+    if (!$selected.ok -or $selected.config.permission -cne 'turbo') {throw 'turbo_not_selected'}
+    if ($args[1] -in 'host','config','mcp','lab') {throw 'unsupported_turbo_command'}
+    if ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        & $entry @($args[1..($args.Count-1)])
+        exit $LASTEXITCODE
+    }
+    if ($env:ACU_HOME) {throw 'Use an elevated terminal for a custom ACU_HOME'}
+    $start = [Diagnostics.ProcessStartInfo]::new($entry)
+    $start.UseShellExecute = $true
+    $start.Verb = 'runas'
+    $start.WorkingDirectory = $PSScriptRoot
+    foreach ($item in $args[1..($args.Count-1)]) {$start.ArgumentList.Add([string]$item)}
+    try {
+        $child = [Diagnostics.Process]::Start($start)
+        $child.WaitForExit()
+        $code = $child.ExitCode
+        $child.Dispose()
+    } catch {
+        if ($_.Exception.GetBaseException().NativeErrorCode -ne 1223) {throw}
+        '{"ok":false,"error":{"code":"uac_cancelled","retryable":false}}'
+        exit 1
+    }
+    @{ok=($code -eq 0);exit_code=$code;permission='turbo'} | ConvertTo-Json -Compress
+    exit $code
+}
+
 if ($args.Count -gt 0 -and $args[0] -ceq 'lab') {
     if ($args.Count -notin 3,5 -or $args[1] -cne '--window' -or $args[2] -notmatch '^[1-9][0-9]*$' -or
         ($args.Count -eq 5 -and ($args[3] -cne '--read-only-pid' -or $args[4] -notmatch '^[1-9][0-9]*$'))) {

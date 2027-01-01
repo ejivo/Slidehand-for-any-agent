@@ -76,6 +76,9 @@ impl App {
     fn record(&self) -> V {
         read(&self.dir.join("session.json")).unwrap_or(V::Null)
     }
+    pub fn session_live(&self) -> bool {
+        alive(&self.record())
+    }
     pub fn check_owner(&self, owner: &str, a: &Args) -> R<()> {
         let session = self.record();
         if a.cmd == "session" && matches!(a.op.as_str(), "status" | "resume") {
@@ -106,9 +109,11 @@ impl App {
         if self.cancel.as_ref().is_some_and(mcp::Signal::cancelled) {
             return err("request_cancelled");
         }
-        if self.dir.join("stop").exists() || !alive(&self.record()) {
+        let record = self.record();
+        if self.dir.join("stop").exists() || !alive(&record) {
             return err("no_active_session");
         }
+        self.check_session_permission(&record)?;
         if !desktop::unlocked() {
             return err("desktop_locked");
         }
@@ -164,7 +169,7 @@ impl App {
                     );
                 }
                 return Ok(
-                    json!({"session":{"active":alive(&v)&&!self.dir.join("cancel").exists(),"overlay_pid":v["pid"]}}),
+                    json!({"session":{"active":alive(&v)&&!self.dir.join("cancel").exists(),"overlay_pid":v["pid"],"permission":self.cfg["permission"],"elevated":v["elevated"]}}),
                 );
             }
             "resume" => {
@@ -189,6 +194,7 @@ impl App {
             return err("desktop_locked");
         }
         if alive(&v) && !self.dir.join("cancel").exists() {
+            self.check_session_permission(&v)?;
             return Ok(json!({"session":v}));
         }
         self.stop()?;
@@ -210,9 +216,12 @@ impl App {
         if visible {
             desktop::layers(self, a, &mut c)?;
         }
+        let elevated = permission::elevated()?;
         let (mut child, mode) = spawn(&mut c, CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS)?;
         let pid = child.id();
         let mut record = json!({"session_id":now().to_string(),"active":true,"overlay_visible":visible,"pid":pid,"overlay_pid":pid,"created":born(pid),"launch_mode":mode});
+        record["permission"] = self.cfg["permission"].clone();
+        record["elevated"] = json!(elevated);
         if let Some(owner) = a.get("mcp-owner") {
             record["mcp_owner"] = json!(owner)
         }
@@ -380,6 +389,9 @@ impl App {
     }
     fn route(&mut self, args: &[String], a: &Args) -> R<V> {
         self.check_pause(a)?;
+        if self.cfg["permission"] == "turbo" || a.cmd == "config" {
+            return self.run(a);
+        }
         if a.cmd == "session" && (a.op == "resume" || (self.paused() && a.op == "status")) {
             return self.run(a);
         }

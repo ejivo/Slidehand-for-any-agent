@@ -27,7 +27,9 @@ mod lab;
 mod mcp;
 mod memory;
 mod pacing;
+mod permission;
 mod session;
+mod turbo;
 mod vision;
 type R<T> = Result<T, Box<dyn std::error::Error>>;
 fn err<T>(code: &str) -> R<T> {
@@ -234,6 +236,7 @@ impl App {
             .unwrap_or_else(|| root.join(".acu-state"));
         let mut cfg = json!({"agent_name":"Agent","overlay":true,"edge_glow":true,"edge_glow_opacity":0.55,"replace_system_cursor":false,"cursor_icon":null,"accent_color":"#339CFF","title_template":"{name} 正在使用你的电脑","cancel_text":"按 Esc 取消","gpu_ocr":"ask","uia_enabled":true,"uia_max_depth":10,"uia_max_nodes":400});
         cfg["capture_overlay"] = json!(false);
+        cfg["permission"] = json!("standard");
         cfg["page_memory"] = json!(true);
         cfg["action_gap_ms"] = json!(pacing::MIN_MS);
         let file = home.join("config.json");
@@ -257,6 +260,7 @@ impl App {
     fn run(&mut self, a: &Args) -> R<V> {
         match a.cmd.as_str() {
             "doctor" => {
+                if a.get("window").is_some(){return desktop::input_diagnostics(a.hwnd()?);}
                 return Ok(
                     json!({"version":env!("CARGO_PKG_VERSION"),"api_version":1,"supported_api_versions":[1],"lab":lab::status(self),"runtime":"rust","overlay_exe":self.overlay().is_file(),"interactive_desktop":desktop::unlocked(),"on_demand_host":self.home.join("rust-task").exists(),"page_memory":self.cfg["page_memory"],"memory_limit":memory::LIMIT}),
                 )
@@ -277,6 +281,7 @@ impl App {
         let _lock = lock(&self.home.join("rust.lock"))?;
         cache::reset();
         self.check_pause(a)?;
+        self.check_permission(a)?;
         if let Some(owner) = a.get("mcp-owner") {
             self.check_owner(owner, a)?;
             if let Some(token) = a.get("request-token") {
@@ -289,8 +294,15 @@ impl App {
                 if a.op == "set" {
                     for (k, v) in &a.v {
                         let key = k.replace('-', "_");
+                        if key == "permission" {
+                            permission::validate(v)?;
+                            if self.cfg["permission"] != v.as_str() && self.session_live() {
+                                return err("stop_before_permission_change");
+                            }
+                        }
                         let item = self.cfg.get_mut(&key).ok_or("invalid_option")?;
                         *item = match key.as_str() {
+                            "permission" => json!(v),
                             "action_gap_ms" => json!(pacing::parse_gap(v)?),
                             "gpu_ocr" => {
                                 match v.as_str() {
@@ -369,6 +381,7 @@ impl App {
             return lab::batch(self, &steps, &rows);
         }
         for s in &mut steps {
+            self.check_permission(s)?;
             self.action_gap(s)?;
             if let Some(label) = s.get("verify-text") {
                 if label.trim().is_empty() || s.cmd == "key-up" || s.has("dry-run") {
@@ -535,6 +548,13 @@ fn main() {
         );
     }
     let args: Vec<_> = env::args().skip(1).collect();
+    if turbo::is_worker() {
+        if let Err(e) = turbo::serve(&args) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if args == ["mcp"] {
         let result = mcp::serve();
         access::close();

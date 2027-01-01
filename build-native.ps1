@@ -79,6 +79,8 @@ foreach ($key in $gpu.Keys) {
 }
 foreach ($file in @('cu.exe','cu.ps1','assets/ocr-check.png','assets/default-cursor.png','bin/cu-overlay.exe','bin/cu-host.exe','THIRD_PARTY_NOTICES.md')) { $win[$file] = "$base/$file" }
 $win['native/src/bin/cu-host.rs'] = "$base/native/src/bin/cu-host.rs"
+$win['turbo-cu.exe'] = "$base/native/target/release/cu.exe"
+$win['turbo-mcp.ps1'] = "$base/turbo-mcp.ps1"
 $win['native/DesktopInput.cs'] = "$base/native/DesktopInput.cs"
 $win['native/BatchInput.cs'] = "$base/native/BatchInput.cs"
 $win['bin/batch-input.exe'] = "$base/bin/batch-input.exe"
@@ -88,6 +90,9 @@ foreach ($dir in @('native','overlay-src')) {
     foreach ($manifest in @('Cargo.toml','Cargo.lock')) { $win["$dir/$manifest"]="$base/$dir/$manifest" }
     foreach ($file in Get-ChildItem "$base/$dir/src/*.rs") { $win["$dir/src/$($file.Name)"]=$file.FullName }
 }
+cargo build --locked --release --manifest-path "$base/overlay-src/Cargo.toml"
+if ($LASTEXITCODE) { throw 'Overlay build failed' }
+Copy-Item -LiteralPath "$base/overlay-src/target/release/cu-overlay.exe" -Destination "$base/bin/cu-overlay.exe" -Force
 cargo build --locked --release --manifest-path "$base/native/Cargo.toml"
 if ($LASTEXITCODE) { throw 'Rust build failed' }
 $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'

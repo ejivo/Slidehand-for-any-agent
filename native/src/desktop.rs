@@ -179,6 +179,40 @@ pub fn activate(app: &App, id: usize) -> R<&'static str> {
         Ok(method)
     }
 }
+pub fn input_diagnostics(id:usize)->R<V>{
+    use windows_sys::Win32::Security::*;
+    use std::os::windows::io::{OwnedHandle,FromRawHandle,AsRawHandle};
+    fn level(pid:u32)->Option<(u32,bool)>{
+        unsafe{
+            let h=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,0,pid);
+            if h.is_null(){return None}
+            let process=OwnedHandle::from_raw_handle(h);
+            let mut token=null_mut();
+            if OpenProcessToken(process.as_raw_handle(),TOKEN_QUERY,&mut token)==0{return None}
+            let handle=OwnedHandle::from_raw_handle(token);
+            let mut data=[0usize;32];
+            let mut size=0;
+            if GetTokenInformation(handle.as_raw_handle(),TokenIntegrityLevel,data.as_mut_ptr().cast(),std::mem::size_of_val(&data) as u32,&mut size)==0{return None}
+            let sid=(*(data.as_ptr() as *const TOKEN_MANDATORY_LABEL)).Label.Sid;
+            if IsValidSid(sid)==0{return None}
+            let index=(*GetSidSubAuthorityCount(sid)).checked_sub(1)?;
+            let rid=*GetSidSubAuthority(sid,index as u32);
+            let mut ui=0u32;
+            if GetTokenInformation(token,TokenUIAccess,(&mut ui as *mut u32).cast(),4,&mut size)==0{return None}
+            Some((rid,ui!=0))
+        }
+    }
+    let target=info(id)?;
+    let src=level(std::process::id());
+    let dst=level(target["pid"].as_u64().ok_or("invalid_window")? as u32);
+    let mut pos=POINT::default();
+    let mut physical=POINT::default();
+    let mut clip=RECT::default();
+    let cursor=unsafe{(GetCursorPos(&mut pos)!=0).then_some([pos.x,pos.y])};
+    let device=unsafe{(GetPhysicalCursorPos(&mut physical)!=0).then_some([physical.x,physical.y])};
+    let limits=unsafe{(GetClipCursor(&mut clip)!=0).then_some([clip.left,clip.top,clip.right,clip.bottom])};
+    Ok(json!({"cursor":cursor,"physical":device,"clip":limits,"desktop":bounds(),"class":target["class_name"],"input_integrity":src.map(|s|s.0),"target_integrity":dst.map(|s|s.0),"ui_access":src.map(|s|s.1),"higher_target":src.zip(dst).map(|(a,b)|a.0<b.0 && !a.1)}))
+}
 pub fn info(id: usize) -> R<V> {
     unsafe {
         let h = id as HWND;
@@ -427,7 +461,7 @@ pub fn layers(app: &App, a: &Args, c: &mut Command) -> R<()> {
         }
         layer(&app.dir, c, "glow", l, t, sw, sh, &pixels)?;
     }
-    if cfg["replace_system_cursor"] == true {
+    if cfg["permission"] != "low" && cfg["replace_system_cursor"] == true {
         let p = cfg["cursor_icon"]
             .as_str()
             .map(PathBuf::from)

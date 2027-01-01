@@ -18,6 +18,8 @@ $settings=@{Main=$mainRoot;Window=$Window;ProviderOnly=$true}
 if ($ReadOnlyPid) {$settings.ReadOnlyPid=$ReadOnlyPid}
 # Load exactly the bytes checked above. The provider does not start a separate session.
 . ([scriptblock]::Create($providerSource)) @settings
+if ($session.permission -eq 'low') {throw 'read_only'}
+if ($session.permission -eq 'turbo' -and ![Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {throw 'admin_required'}
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;

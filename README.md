@@ -33,21 +33,21 @@ Slidehand 由 **[@zxiu210](https://github.com/zxiu210)** 主导开发，[@ejivo]
 
 ## 发行包
 
-当前 Windows 源码版本为 [0.4.5](docs/releases/0.4.5.md)，优化了键鼠等待、局部 OCR 和批次核验，支持 MCP 请求取消和主包调度 Lab。原生 GPU 组件沿用 0.4.0。下方下载链接指向已发布版本。
+当前 Windows 版本为 [0.4.6](docs/releases/0.4.6.md)，新增 low、standard、turbo 三档权限。默认使用普通权限。原生 GPU 组件沿用 0.4.0。
 
-Windows 0.4.4 新增按应用保存的页面记忆和整包更新。详见 [Windows 操作手册](docs/windows.md)。
+跨任务复用管理员授权请查看 [Turbo MCP 接入说明](docs/windows.md#Windows-权限档位)。
 
-下载发行包与校验清单：[Windows 0.4.4](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/v0.4.4) · [macOS 0.4.2](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/v0.4.2)。
+下载发行包与校验清单：[Windows 0.4.6](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/v0.4.6) · [macOS 0.4.2](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/v0.4.2)。
 
-Windows 0.4.4 默认给连续动作留出 1 秒，同一输入框可连续键入。按实体 Esc 会暂停桌面控制并通知 MCP 宿主。重新开始前需要用户明确要求继续。能否同步中断模型推理取决于宿主。
+Windows 0.4.6 默认给连续动作留出 1 秒，同一输入框可连续键入。按实体 Esc 会暂停桌面控制并通知 MCP 宿主。重新开始前需要用户明确要求继续。能否同步中断模型推理取决于宿主。
 
 | 文件 | 适用场景 |
 | --- | --- |
-| `slidehand-0.4.4-win-x64.zip` | Windows x64 主程序，使用系统 OCR，无需安装 Python |
+| `slidehand-0.4.6-win-x64.zip` | Windows x64 主程序，使用系统 OCR，无需安装 Python |
 | `slidehand-0.4.0-win-x64-gpu.zip` | 可选的 DirectML 模型和运行库。已发布的 0.4.1 至 0.4.4 原生 GPU 包内容相同，可直接复用 |
 | `slidehand-0.4.2-macos-source.zip` | macOS 13 及以上版本，在 Mac 上编译，使用系统 Vision |
 
-[Windows 操作手册](docs/windows.md) · [在 Mac 上编译和授权](macos/README.md) · [0.4.5 更新日志](docs/releases/0.4.5.md) · [0.4.4 升级说明](docs/releases/0.4.4.md)
+[Windows 操作手册](docs/windows.md) · [在 Mac 上编译和授权](macos/README.md) · [0.4.6 更新日志](docs/releases/0.4.6.md) · [0.4.4 升级说明](docs/releases/0.4.4.md)
 
 ## Slidehand Lab
 
@@ -86,6 +86,23 @@ Windows 版采用 **Rust + C# + PowerShell** 原生实现，**开箱即用、无
 ![Windows 解压、自检与可选独显配置三步流程](docs/assets/windows-quickstart-setup.jpg)
 
 完整的 CLI 参数、独立宿主保活、自定义光标与外部录屏开关说明，请查看 [Windows 操作手册](docs/windows.md)。
+
+### Windows 执行权限
+
+用户可以直接切换，也可以明确要求 Agent 代改。先结束旧会话，再选择一档。设置保存在当前安装的配置目录。
+
+```powershell
+./cu.exe config show
+./cu.exe config set --permission standard
+```
+
+| 档位 | 行为 |
+|---|---|
+| low | 普通权限，只观察窗口和截图。使用 snapshot 或 state --no-activate，禁用键鼠、控件操作、启动应用和 Lab。 |
+| standard | 默认。普通用户执行控件和键鼠操作。 |
+| turbo | 执行控件、键鼠和覆盖层的进程要求 Windows 管理员令牌。Lab 需在相同权限下运行。 |
+
+选择 turbo 后，可在已授权的管理员终端中直接运行 cu.exe 获取完整 JSON。普通终端可通过 PowerShell 7 运行 `./cu.ps1 turbo session start`，由 Windows 为单条命令请求 UAC，返回退出状态。后续操作也需要授权。使用相同 Windows 账户，安装目录和二进制文件须可信。已启动的普通 MCP 不会自动提升。取消授权后停止。切回 standard 后使用普通终端。权限档位属于插件执行策略，不能替代操作系统对其他程序的访问控制。
 
 ## macOS 快速上手
 
