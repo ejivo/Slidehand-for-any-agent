@@ -92,4 +92,4 @@ cargo test --release --locked --manifest-path native/Cargo.toml
 
 ## 贡献与许可
 
-感谢 [@chronoglow27](https://github.com/chronoglow27) 对项目的贡献。项目采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)，使用前请阅读第 2 节的排除条款。
+感谢 [@chronoglow27](https://github.com/chronoglow27) 对项目的贡献。Slidehand（原名 Agent Computer Use）采用 [MIT 许可证](LICENSE)。
