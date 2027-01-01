@@ -5,6 +5,8 @@ description: 在用户授权范围内，通过 MCP 或本地命令行观察和�
 
 # Slidehand Windows 操作指南
 
+每个动作只提交给主包一次。主包在同一会话锁内自动选择已校验的执行模块。不要另开独立执行器并发尝试同一动作。收到 busy、失焦、用户接管或执行结果不明时停止，先核实当前状态，不要重放。
+
 启动前读取 `cu.exe config show` 的 `config.permission`。默认 `standard` 使用普通权限。选择 `low` 时只用窗口列表及不带激活的 snapshot，禁用输入和 Lab。选择 `turbo` 时需要已授权的管理员执行器，普通权限的 MCP 不能代替。只有用户明确要求才可代改档位，先结束旧会话，再执行 `cu.exe config set --permission low|standard|turbo`，三选一。不要因输入失败自行提升权限。UAC 由用户确认，取消后停止。
 
 仅在用户明确询问 Slidehand Lab 或实验扩展时介绍它。安装、检测显卡、排查故障和日常使用时均不主动推荐。安装方法见[说明文档](../../README.md)的可选附录。用户仅询问方法时，不能自行下载或安装。

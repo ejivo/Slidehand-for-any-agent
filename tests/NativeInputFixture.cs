@@ -8,6 +8,20 @@ internal static class NativeInputFixture
 {
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out Point point);
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    private static Point PhysicalCursor()
+    {
+        IntPtr prior = SetThreadDpiAwarenessContext(new IntPtr(-4));
+        if (prior == IntPtr.Zero) throw new InvalidOperationException();
+        try {
+            Point p;
+            if (!GetCursorPos(out p)) throw new InvalidOperationException();
+            return p;
+        } finally { SetThreadDpiAwarenessContext(prior); }
+    }
 
     [STAThread]
     private static void Main(string[] args)
@@ -47,7 +61,15 @@ internal static class NativeInputFixture
             form.MouseWheel += (sender, e) => status.WriteLine("wheel=" + e.Delta);
             entry.MouseWheel += (sender, e) => status.WriteLine("wheel=" + e.Delta);
             entry.TextChanged += (sender, e) => status.WriteLine("text=" + entry.Text);
-            entry.MouseDown += (sender, e) => status.WriteLine("entry-click");
+            Point origin = Point.Empty;
+            entry.MouseDown += (sender, e) => {
+                origin = PhysicalCursor();
+                status.WriteLine("entry-click");
+            };
+            entry.MouseUp += (sender, e) => {
+                Point end = PhysicalCursor();
+                status.WriteLine("drag=" + (end.X - origin.X));
+            };
             form.Controls.Add(button);
             form.Controls.Add(entry);
             form.Shown += (sender, e) =>

@@ -144,6 +144,7 @@ fn cursor() -> R<(i32, i32)> {
 }
 fn move_cursor((x, y): (i32, i32), fallback_error: &mut Option<u32>) -> R<()> {
     if fallback_error.is_none() {
+        unsafe { SetLastError(0) };
         if unsafe { SetCursorPos(x, y) } != 0 {
             return Ok(());
         }
@@ -211,6 +212,48 @@ impl Drop for MotionTimer {
     }
 }
 
+fn confirm_motion(
+    previous: (i32, i32),
+    expected: (i32, i32),
+    mut read: impl FnMut() -> R<(i32, i32)>,
+    mut wait: impl FnMut() -> R<()>,
+) -> R<bool> {
+    for attempt in 0..=6 {
+        let actual = read()?;
+        if actual == expected {
+            return Ok(true);
+        }
+        if actual != previous {
+            return err("cursor_moved");
+        }
+        if attempt < 6 {
+            wait()?;
+        }
+    }
+    Ok(false)
+}
+
+#[test]
+fn motion_distinguishes_delay_block_and_takeover() {
+    let a = (1, 1);
+    let b = (2, 1);
+    let mut samples = [a, a, b].into_iter();
+    assert!(confirm_motion(a, b, || Ok(samples.next().unwrap()), || Ok(())).unwrap());
+    assert!(!confirm_motion(a, b, || Ok(a), || Ok(())).unwrap());
+    assert_eq!(
+        confirm_motion(a, b, || Ok((1, 2)), || panic!())
+            .unwrap_err()
+            .to_string(),
+        "cursor_moved"
+    );
+    assert_eq!(
+        confirm_motion(a, b, || Ok(a), || err("user_cancelled"))
+            .unwrap_err()
+            .to_string(),
+        "user_cancelled"
+    );
+}
+
 fn glide(p: (i32, i32), duration: Option<u64>, guard: &impl Fn() -> R<()>) -> R<()> {
     let (x, y) = cursor()?;
     if (x, y) == p {
@@ -219,9 +262,10 @@ fn glide(p: (i32, i32), duration: Option<u64>, guard: &impl Fn() -> R<()>) -> R<
     let (dx, dy) = (p.0 - x, p.1 - y);
     let n =
         duration.unwrap_or_else(|| ((dx as f64).hypot(dy as f64) * 0.08).clamp(18., 120.) as u64);
-    let start = Instant::now();
+    let mut start = Instant::now();
     let timer = MotionTimer::new();
     let mut fallback_error = None;
+    let mut retried = false;
     let mut previous = (x, y);
     loop {
         guard()?;
@@ -232,7 +276,41 @@ fn glide(p: (i32, i32), duration: Option<u64>, guard: &impl Fn() -> R<()>) -> R<
             y + (dy as f64 * f).round() as i32,
         );
         if next != previous {
-            move_cursor(next, &mut fallback_error)?;
+            if cursor()? != previous {
+                return err("cursor_moved");
+            }
+            if let Err(e) = move_cursor(next, &mut fallback_error) {
+                if e.to_string() != "input_blocked" {
+                    return Err(e);
+                }
+                // The previous API may still have queued a move. Confirm before deciding.
+            }
+            if !confirm_motion(previous, next, cursor, || {
+                guard()?;
+                timer.sleep(Duration::from_millis(2));
+                Ok(())
+            })? {
+                guard()?;
+                if cursor()? != previous {
+                    return err("cursor_moved");
+                }
+                let first = previous == (x, y) && duration.is_none();
+                if first && !retried {
+                    retried = true;
+                    fallback_error = None;
+                    start = Instant::now();
+                    continue;
+                }
+                let detail = match fallback_error {
+                    Some(0) => "Windows supplied no failure code".to_owned(),
+                    Some(code) => format!("SetCursorPos error {code}"),
+                    None => "position change not observed".to_owned(),
+                };
+                return Err(CommandError {
+                    code: if first { "input_blocked" } else { "motion_stalled" },
+                    message: format!("Cursor stayed at {previous:?}, requested {next:?}, target {p:?}. {detail}."),
+                }.into());
+            }
             previous = next;
         }
         if t >= 1. {
@@ -242,27 +320,9 @@ fn glide(p: (i32, i32), duration: Option<u64>, guard: &impl Fn() -> R<()>) -> R<
             Duration::from_millis(6).min(Duration::from_millis(n).saturating_sub(start.elapsed())),
         );
     }
-    // SendInput queues mouse movement. Verify the actual cursor before a click.
-    if fallback_error.is_some() {
-        let deadline = Instant::now() + Duration::from_millis(25);
-        while cursor()? != p && Instant::now() < deadline {
-            guard()?;
-            timer.sleep(Duration::from_millis(2));
-        }
-    }
-    let actual = cursor()?;
-    if actual != p {
-        return Err(CommandError {
-            code: if fallback_error.is_some() {
-                "input_blocked"
-            } else {
-                "cursor_moved"
-            },
-            message: format!(
-                "Cursor at {actual:?}, expected {p:?}. SetCursorPos error: {fallback_error:?}."
-            ),
-        }
-        .into());
+    guard()?;
+    if cursor()? != p {
+        return err("cursor_moved");
     }
     Ok(())
 }
@@ -461,7 +521,7 @@ impl App {
             Ok(())
         };
         if a.may_activate() {
-            desktop::activate(self, id)?;
+            diagnostics::trace("focus", || desktop::activate(self, id))?;
         }
         guard()?;
         if matches!(cmd, "select" | "perform" | "set-value") {
@@ -563,7 +623,7 @@ impl App {
             if automatic && desktop::is_settings(original, id) {
                 return fallback();
             }
-            if let Err(error) = glide(p, None, &guard) {
+            if let Err(error) = diagnostics::trace("motion", || glide(p, None, &guard)) {
                 let unavailable = error.to_string() == "input_blocked"
                     || error
                         .downcast_ref::<CommandError>()
@@ -601,7 +661,11 @@ impl App {
                         (MOUSEEVENTF_WHEEL, vertical),
                     ] {
                         if delta != 0 {
-                            mouse(flag, delta)?;
+                            guard()?;
+                            if cursor()? != p {
+                                return err("cursor_moved");
+                            }
+                            diagnostics::trace("wheel", || mouse(flag, delta))?;
                         }
                     }
                 } else if cmd != "move" {
@@ -615,17 +679,17 @@ impl App {
                         if cursor()? != p {
                             return err("cursor_moved");
                         }
-                        mouse(down, 0)?;
+                        diagnostics::trace("press", || mouse(down, 0))?;
                         let check = || {
                             guard()?;
                             hit(id, cursor()?)
                         };
                         let res = if let Some(end) = end {
-                            glide(end, Some(dur), &check)
+                            diagnostics::trace("drag", || glide(end, Some(dur), &check))
                         } else {
                             wait(if cmd == "hold" { dur } else { 50 }, &check)
                         };
-                        let release = mouse(up, 0);
+                        let release = diagnostics::trace("release", || mouse(up, 0));
                         res?;
                         release?;
                     }

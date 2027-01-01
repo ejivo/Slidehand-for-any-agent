@@ -1572,7 +1572,7 @@ impl App {
             return err("invalid_argument");
         }
         let activation = if a.may_activate() {
-            Some(desktop::activate(self, id)?)
+            Some(diagnostics::trace("focus", || desktop::activate(self, id))?)
         } else {
             None
         };

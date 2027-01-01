@@ -217,7 +217,7 @@ impl App {
             desktop::layers(self, a, &mut c)?;
         }
         let elevated = permission::elevated()?;
-        let (mut child, mode) = spawn(&mut c, CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS)?;
+        let (mut child, mode) = diagnostics::trace("overlay_start", || spawn(&mut c, CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS))?;
         let pid = child.id();
         let mut record = json!({"session_id":now().to_string(),"active":true,"overlay_visible":visible,"pid":pid,"overlay_pid":pid,"created":born(pid),"launch_mode":mode});
         record["permission"] = self.cfg["permission"].clone();

@@ -1,4 +1,4 @@
-param([string]$Archive, [string]$Candidate,[switch]$Managed,[switch]$Assist)
+param([string]$Archive, [string]$Candidate,[switch]$Managed,[switch]$Assist,[string]$LabEngine)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $base = Join-Path $root "native\target\qa-$([Guid]::NewGuid().ToString('N'))"
@@ -12,6 +12,11 @@ $env:ACU_HOME = Join-Path $base '.acu-state'
 $sessionDir = Join-Path $env:ACU_HOME 'rust-session'
 $exe = Join-Path $base 'cu.exe'
 if ($Candidate) { Copy-Item -LiteralPath $Candidate -Destination $exe -Force }
+if ($LabEngine) {
+    $null = New-Item -ItemType Directory -Path "$base/lab" -Force
+    Copy-Item -LiteralPath $LabEngine -Destination "$base/lab/slidehand_lab.dll"
+    if ((& $exe doctor | ConvertFrom-Json).lab.executor -ne 'lab') {throw 'Lab engine not loaded'}
+}
 if (!('AcuSmoke.WindowFocus' -as [type])) {
     Add-Type -Namespace AcuSmoke -Name WindowFocus -MemberDefinition @'
     [DllImport("user32.dll")]
@@ -127,6 +132,7 @@ try {
     $started = [Diagnostics.Stopwatch]::StartNew()
     $click = Invoke-AcuTestCli click --window $window --x $x --y $y --no-refresh
     $clickMilliseconds = $started.Elapsed.TotalMilliseconds
+    if ($LabEngine -and $click.executor -ne 'lab') {throw 'Expected Lab to perform click'}
     if ($Managed) {
         ConvertTo-Json -InputObject (,@('scroll','--window',"$window",'--x',"$x",'--y',"$y",'--dy','1','--input','desktop')) -Depth 4 | Set-Content -LiteralPath $steps -Encoding utf8
         $compat = & "$base\cu.ps1" batch --file $steps | ConvertFrom-Json
@@ -198,6 +204,7 @@ try {
     ConvertTo-Json -InputObject @($point,$point) -Depth 4 | Set-Content -LiteralPath $steps -Encoding utf8
     $pair = Invoke-AcuTestCli batch --file $steps
     if ($pair.batch.completed -ne 2) {throw 'Incomplete click pair'}
+    if ($LabEngine -and $pair.batch.final.executor -ne 'lab') {throw 'Batch bypassed Lab'}
     $compat = & "$base\cu.ps1" desktop-input @point | ConvertFrom-Json
     if ($compat.method -ne 'desktop-input') {throw "Standalone desktop input failed $($compat.error.message)"}
     Invoke-AcuTestCli @point --action-gap-ms 1500 | Out-Null
@@ -207,6 +214,15 @@ try {
     $gaps = foreach ($i in 2..4) { $received[$i] - $received[$i - 1] }
     if ($gaps[0] -lt 1000 -or $gaps[1] -lt 1000 -or $gaps[2] -lt 1500) { throw "Short input gap: $gaps" }
     Write-Output "Delayed button received all clicks. Gaps in ms (batch, PowerShell, CLI): $gaps"
+    $dragFrame = (Invoke-AcuTestCli snapshot --window $window --foreground-only).state
+    $edit = $dragFrame.uia.elements | Where-Object control_type -eq 'Edit' | Select-Object -First 1
+    if (!$edit -or $edit.rect[2] -lt 120) {throw 'Missing drag target'}
+    $sx = $edit.rect[0] + 16 - $dragFrame.screenshot.origin_x
+    $sy = [int]($edit.rect[1] + $edit.rect[3]/2 - $dragFrame.screenshot.origin_y)
+    Invoke-AcuTestCli drag --window $window --from-x $sx --from-y $sy --to-x ($sx+80) --to-y $sy --duration-ms 350 --observation-id $dragFrame.observation_id --foreground-only | Out-Null
+    $dragEvents = @(Get-Content -LiteralPath $status | Where-Object { $_ -like 'drag=*' })
+    if ($dragEvents.Count -ne 1 -or $dragEvents[0] -ne 'drag=80') {throw "Unexpected drag: $dragEvents"}
+    Write-Output 'Verified one 80 px drag'
 } finally {
     if ($fixtureProcess -and !$fixtureProcess.HasExited) { $fixtureProcess.Kill() }
     try { Invoke-AcuTestCli session stop | Out-Null }

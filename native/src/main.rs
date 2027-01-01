@@ -19,11 +19,13 @@ mod action;
 mod banner;
 mod cache;
 mod desktop;
+mod diagnostics;
 mod gpu;
 mod ipc;
 #[path = "../../overlay-src/src/keyboard_hold.rs"]
 mod keyboard_hold;
 mod lab;
+mod engine;
 mod mcp;
 mod memory;
 mod pacing;
@@ -371,7 +373,8 @@ impl App {
             .iter()
             .map(|row| Args::parse(row))
             .collect::<R<Vec<_>>>()?;
-        if steps.iter().any(lab::requested) {
+        if steps.iter().any(lab::requested) && engine::get(self).is_none() {
+            for step in &steps {self.check_permission(step)?;}
             if steps
                 .iter()
                 .any(|s| s.get("verify-text").is_some() || s.get("verify-ms").is_some())
@@ -526,15 +529,29 @@ impl App {
     }
     fn execute(&self, a: &Args) -> R<V> {
         self.require()?;
+        if !matches!(a.cmd.as_str(), "snapshot"|"state") && !a.has("prepare-pointer") {
+            if let Some(executor) = engine::get(self) {
+                if let Some(value) = diagnostics::trace("lab_execute", || engine::dispatch(self,a,executor))? {
+                    return Ok(value);
+                }
+                self.require()?;
+                let mut value = diagnostics::reply("main_fallback", || self.local_execute(a))?;
+                value["executor"]=json!("main");
+                return Ok(value);
+            }
+        }
+        self.local_execute(a)
+    }
+    fn local_execute(&self,a:&Args)->R<V>{
         match a.cmd.as_str() {
-            "state" | "snapshot" => self.observe(a),
+            "state" | "snapshot" => diagnostics::reply("snapshot", || self.observe(a)),
             "launch" => {
-                let result = self.launch(a)?;
+                let result = diagnostics::reply("launch", || self.launch(a))?;
                 self.mark_action()?;
                 Ok(result)
             }
             "click-label" | "expect-text" => self.wait_label(a),
-            _ => self.act(a),
+            _ => diagnostics::reply("input", || self.act(a)),
         }
     }
 }
@@ -574,7 +591,7 @@ fn main() {
                 }
             }
             let mut app = App::new()?;
-            app.route_checked(&args, &a)
+            diagnostics::reply("command", || app.route_checked(&args, &a))
         })
         .unwrap_or_else(|e| error(&*e));
     if v.get("ok").is_none() {

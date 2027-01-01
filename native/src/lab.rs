@@ -39,6 +39,7 @@ fn verified(app: &App) -> R<V> {
     Ok(m)
 }
 pub fn status(app: &App) -> V {
+    if let Some(report) = engine::status(app) {return report;}
     if !app.root.join("lab/manifest.json").exists() {
         return V::Null;
     }
