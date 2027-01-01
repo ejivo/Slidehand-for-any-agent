@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>中文压力测试｜深圳工单详情</title>
+<style>
+body{font:17px/1.8 "Microsoft YaHei",sans-serif;color:#203341;max-width:920px;margin:36px auto;padding:0 20px}
+h1{font-size:24px}button,a{font:inherit;padding:6px 12px;margin:4px;border-radius:4px;border:1px solid #c4d6df;background:#f4f8fb;color:#165476}
+#target{background:#006955;color:white}a{display:inline-block;margin-top:24px}
+</style>
+<h1>深圳工单详情</h1>
+<p>收货地址　广东省深圳市南山区</p>
+<p>复核事项　核对收件人、详细地址及配送时间</p>
+<button hidden id="target">确认收货（深圳）</button>
+<button>确认收款（深圳）</button><button>確認收貨（深圳）</button>
+<button>确认收货（深州）</button><button>确认收货【深圳】</button>
+<button disabled>强制完成</button>
+<p><button>误触记录为零</button></p>
+<a href="web-zh.html">返回工单大厅</a>
+<script>
+const b=document.getElementById('target');
+let i=0;
+const labels=['确认收货（深圳）','撤销确认「深圳」','核验𠮷先生的收货地址','复核金额：壹仟贰佰叁拾肆元整','确认《收货凭证》','送达时间已核对','保存草稿……','继续处理第八项','完成本次复核','工单已归档'];
+setTimeout(()=>b.hidden=false,400);
+document.addEventListener('click',event=>{
+ if(event.target===b){
+   b.disabled=true;
+   setTimeout(()=>{b.textContent=labels[++i];b.disabled=false},i===4?650:35);
+ }else if(event.target.closest('button')) document.body.innerHTML='<button>触发了错误操作</button>';
+});
+</script>
+</html>

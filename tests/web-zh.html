@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>中文压力测试｜工单大厅</title>
+<style>
+body{font:16px/1.6 "Microsoft YaHei",sans-serif;color:#203341;max-width:1080px;margin:24px auto;padding:0 20px}
+h1{font-size:24px}button,a{font:inherit;padding:5px 10px;margin:2px;background:#f2f5f8;color:#165476;border:1px solid #ccdbe5;border-radius:4px}
+a{background:#006955;color:white;text-decoration:none}
+button:disabled{color:#818d94}section{margin:16px 0;padding:12px 0;border-block:1px solid #cedbe1}
+article{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr))}
+</style>
+<h1>中文压力测试｜工单大厅</h1>
+<p>华南服务中心　待复核工单共二百四十条</p>
+<a href="web-zh-detail.html">查看工单（深圳）</a>
+<button>查看工单（深州）</button><button>查看工單（深圳）</button>
+<button>查看工单</button><button>查看工单</button>
+<button disabled>永久删除</button><button hidden>隐藏入口</button>
+<section><button>批量归档</button><button>确认收款</button><button>确认退款</button>
+<button>撤销申请</button><button>撤消申请</button><button>已处理</button>
+<button>误触记录为零</button></section>
+<article></article>
+<script>
+const list=document.querySelector('article');
+for(let i=1;i<=240;i++){
+ const b=document.createElement('button');
+ b.textContent=i===88?'批量归档':'工单'+String(i).padStart(3,'0').replace(/\d/g,x=>'〇一二三四五六七八九'[x]);
+ list.append(b);
+}
+document.addEventListener('click',event=>{
+ if(event.target.closest('button')) document.querySelector('section').innerHTML='<button>触发了错误操作</button>';
+});
+</script>
+</html>

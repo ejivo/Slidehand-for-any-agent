@@ -276,7 +276,7 @@ impl App {
         match a.cmd.as_str() {
             "doctor" => {
                 return Ok(
-                    json!({"version":"0.4.3","lab_version":env!("CARGO_PKG_VERSION"),"runtime":"rust","overlay_exe":self.overlay().is_file(),"interactive_desktop":desktop::unlocked(),"on_demand_host":self.home.join("rust-task").exists()}),
+                    json!({"lab_version":env!("CARGO_PKG_VERSION"),"min_host_version":"0.4.4","runtime":"rust","interactive_desktop":desktop::unlocked(),"web_live":self.root.join("web-live.ps1").is_file()}),
                 )
             }
             "windows" | "apps" => return desktop::list(a.cmd == "apps"),
@@ -570,6 +570,9 @@ fn main() {
                 if let Some(path) = a.get("installation") {
                     env::set_var("ACU_HOME", path);
                 }
+            }
+            if a.cmd == "web" {
+                return access::web::run(&a);
             }
             let mut app = App::new()?;
             app.route_checked(&args, &a)

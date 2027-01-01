@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>中文压力测试｜生僻字核验</title>
+<style>
+body{font:18px "Microsoft YaHei",sans-serif;margin:48px auto;max-width:760px;color:#183747}
+button{font:24px "Microsoft YaHei","SimSun-ExtB",sans-serif;padding:14px;margin:6px;border:1px solid #8098a4;background:#f3f7fa;color:#145274}
+</style>
+<h1>姓名核验</h1>
+<p>请核对姓名中的生僻字</p>
+<main><button></button><button></button></main>
+<script>
+const pairs=['𠮷吉','龘龖','靐雷','齉鼻','爨焚','麤麁','鱻鮮','犇奔','垚尧','淼渺','燚炎','鑫金','𠀀一','𪚥龍','𰻞面','𱁬雲'].map(s=>Array.from(s));
+const buttons=document.querySelectorAll('button');
+let step=0;
+function draw(){
+  const index=step%pairs.length;
+  const side=(step+Math.floor(step/pairs.length))%2;
+  buttons.forEach((button,i)=>{
+    button.textContent='核验「'+pairs[index][i^side]+'」的姓名';
+    button.onclick=()=>{
+      if(i!==side){document.querySelector('main').textContent='误触干扰项';return}
+      step++;
+      draw();
+    };
+  });
+}
+draw();
+</script>
+</html>

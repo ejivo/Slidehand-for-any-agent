@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 $base = $PSScriptRoot
 . "$base/build-archive.ps1"
 $version = '0.1.1'
+if (!(Select-String -LiteralPath "$base/native/Cargo.toml" -SimpleMatch "version = `"$version`"")) {throw 'Legacy package only. Use build-web.ps1 for 0.2.0.'}
 $main = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $MainArchive).Path)
 try {
     $files = @('cu.exe','bin/cu-overlay.exe','bin/desktop-input.dll','skills/slidehand/batch.skill.md','skills/slidehand/keyboard.skill.md')

@@ -1,0 +1,315 @@
+#requires -Version 7.0
+param([switch]$Accessible,[switch]$ReadOnly,[switch]$Managed,[switch]$Compare,[switch]$NetTest,[switch]$Live,[switch]$Escape,[switch]$Tab,[switch]$Navigation,[switch]$Chinese,[switch]$Rare,[ValidateRange(1,[long]::MaxValue)][long]$FlightWindow,[switch]$LocalFlight,[switch]$Cover,[switch]$CheckBackground,[ValidateRange(1,50)][int]$Rounds=1,[string]$MainZip="$PSScriptRoot/../../Slidehand-for-any-agent/slidehand-0.4.4-win-x64.zip")
+$ErrorActionPreference='Stop'
+if ($Rare) {$Chinese=$true}
+if ($Chinese) {
+    if ($Compare -or $NetTest -or $Navigation -or $ReadOnly) {throw '中文压力测试参数冲突'}
+    $Live=$Tab=$true
+}
+if ($Navigation -and (!$Live -or $ReadOnly -or $NetTest)) {throw 'Navigation requires -Live and writable fixture'}
+$root=Split-Path $PSScriptRoot
+$base="$root\native\target"
+$temp=Join-Path $base "web-$([guid]::NewGuid().ToString('N'))"
+$lab="$base\release\cu.exe"
+if (Test-Path -LiteralPath "$root/lab.exe") {
+    $lab="$root/lab.exe"
+    $base=[IO.Path]::GetTempPath().TrimEnd('\')
+    $temp=Join-Path $base "web-$([guid]::NewGuid().ToString('N'))"
+}
+$main="$temp\main"
+$old=$env:ACU_HOME
+$env:ACU_HOME="$temp\state"
+if ($LocalFlight -and ($FlightWindow -or $Chinese -or $Navigation)) {throw 'Invalid local flight test'}
+$edge=$null
+$coverForm=$null
+if ($Cover -and !$LocalFlight) {throw 'Cover requires LocalFlight'}
+$task=$null
+if ($FlightWindow) {
+    if ($Chinese -or $Navigation -or $Compare -or $NetTest -or $Escape) {throw 'Invalid flight mode'}
+    $Live=$ReadOnly=$true
+}
+try {
+    Expand-Archive -LiteralPath $MainZip -DestinationPath $main
+    $cu="$main\cu.exe"
+    if ($Managed) {
+        $name=(& $cu host status | ConvertFrom-Json).host.task
+        if (!$name -or (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue)){throw 'Existing task'}
+        $provision=& "$main/cu.ps1" host provision | ConvertFrom-Json
+        if (!$provision.ok){throw $provision.error.message}
+        $task=$name
+        $started=& "$main/cu.ps1" host start | ConvertFrom-Json
+        if (!$started.host.active){throw "No host $($started.error.message)"}
+    }
+    if ($FlightWindow) {
+        $id=$FlightWindow
+        $win=(& $cu windows | ConvertFrom-Json).windows | Where-Object {$_.id -eq $id -and !$_.minimized -and $_.class_name -like 'Chrome_WidgetWin_*'}
+        if (!$win) {throw 'Expected an existing, non-minimized browser window'}
+        $background=!$win.foreground
+        $elapsed=[Diagnostics.Stopwatch]::StartNew()
+    } else {
+        $page=[uri]::new((Get-Item "$PSScriptRoot/web.html").FullName)
+        if ($Navigation) {$page=[uri]::new((Get-Item "$PSScriptRoot/web-list.html").FullName)}
+        $titlePattern='*Slidehand Lab Web Fixture*'
+        if ($Chinese) {
+            $page=[uri]::new((Get-Item "$PSScriptRoot/web-zh.html").FullName)
+            $titlePattern='*中文压力测试｜工单大厅*'
+            if ($Rare) {
+                $page=[uri]::new((Get-Item "$PSScriptRoot/web-rare.html").FullName)
+                $titlePattern='*中文压力测试｜生僻字核验*'
+            }
+        }
+        if ($LocalFlight) {
+            $page=[uri]::new((Get-Item "$PSScriptRoot/flight-local.html").FullName)
+            $titlePattern='*本地航班读取测试 1*'
+        }
+        $flags=@("--user-data-dir=`"$temp\profile`"",'--guest','--no-first-run','--no-default-browser-check',"--app=$($page.AbsoluteUri)")
+        if ($Accessible) {$flags+='--force-renderer-accessibility'}
+        if ($Tab) {$flags=@($flags | Where-Object {$_ -notlike '--app=*'})+@('--new-window',$page.AbsoluteUri)}
+        $edge=Start-Process -FilePath 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe' -ArgumentList $flags -PassThru
+        if ($LocalFlight) {Start-Sleep -Milliseconds 2200}
+        for ($n=0;$n -lt 50;$n++) {
+            if ($edge.HasExited) {
+                $restarted=Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine.Contains("$temp\profile") -and $_.CommandLine.Contains($page.AbsoluteUri) -and !$_.CommandLine.Contains('--type=') } | Select-Object -First 1
+                if ($restarted) {$edge=Get-Process -Id $restarted.ProcessId}
+            }
+            $win=(& $cu windows | ConvertFrom-Json).windows | Where-Object {$_.pid -eq $edge.Id -and $_.title -like $titlePattern} | Select-Object -First 1
+            if ($win) {break}
+            Start-Sleep -Milliseconds 160
+        }
+        if (!$win) {throw 'Edge fixture missing'}
+        $id=$win.id
+        if ($LocalFlight) {Write-Host "Selected id=$id pid=$($win.pid) class=$($win.class_name) foreground=$($win.foreground)"}
+    }
+    if ($LocalFlight) {
+        if ($Cover) {
+            Add-Type -AssemblyName System.Windows.Forms
+            $coverForm=[Windows.Forms.Form]::new()
+            $coverForm.Text='Slidehand 后台读取测试'
+            $coverForm.Show()
+            $coverForm.Activate()
+            [Windows.Forms.Application]::DoEvents()
+            if (!$coverForm.ContainsFocus) {throw 'Test cover did not receive focus'}
+        }
+        $options=@()
+        if ($Cover) {$options+='-CheckBackground'}
+        & "$PSHOME/pwsh.exe" -NoProfile -File $PSCommandPath -MainZip $MainZip -FlightWindow $id -Rounds 3 @options
+        if ($LASTEXITCODE) {throw 'Attachment failed'}
+        $retained=(& $cu windows | ConvertFrom-Json).windows | Where-Object {$_.id -eq $id -and $_.pid -eq $edge.Id -and $_.title -like $titlePattern}
+        if (!$retained) {throw 'Window closed or reloaded'}
+        if ($Cover -and !$coverForm.ContainsFocus) {throw 'Lost cover focus'}
+        Write-Host 'Same window retained with one page load'
+        return
+    }
+    $null=& $cu session start
+    if (!$FlightWindow) {
+        Start-Sleep -Milliseconds 1500
+        for ($i=0;$i -lt 4;$i++) {
+            $activation=& $cu snapshot --window $id --activate --fast --llm | ConvertFrom-Json
+            if ($activation.ok) {break}
+            Start-Sleep -Milliseconds 300
+        }
+        if (!$activation.ok) {
+            (& $cu windows | ConvertFrom-Json).windows | Where-Object {$_.pid -eq $edge.Id} | Select-Object id,foreground,minimized,class_name
+            throw "Activation failed $($activation.error.message)"
+        }
+    }
+    if ($Compare) {
+        Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+        foreach ($trial in 1..3) {
+            $timer=[Diagnostics.Stopwatch]::StartNew()
+            try {
+                $element=[Windows.Automation.AutomationElement]::FromHandle([IntPtr]$id)
+                $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'Run test')
+                $btn=$element.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
+                Write-Host "PS UIA $($timer.ElapsedMilliseconds) ms found=$([bool]$btn)"
+            } catch {Write-Host $_.Exception.Message}
+            $timer.Restart()
+            $tree=& $cu snapshot --window $id --no-screenshot | ConvertFrom-Json
+            Write-Host "Main UIA managed=$Managed $($timer.ElapsedMilliseconds) ms nodes=$($tree.state.uia.elements.Count) found=$($tree.state.uia.elements.name -contains 'Run test')"
+        }
+    }
+    if ($Live) {
+        $samples=@{scan=[Collections.Generic.List[long]]::new();invoke=[Collections.Generic.List[long]]::new();read=[Collections.Generic.List[long]]::new()}
+        $psi=[Diagnostics.ProcessStartInfo]::new('pwsh')
+        $psi.UseShellExecute=$false
+        $psi.CreateNoWindow=$true
+        $psi.RedirectStandardInput=$psi.RedirectStandardOutput=$true
+        $psi.StandardInputEncoding=$psi.StandardOutputEncoding=[Text.UTF8Encoding]::new($false)
+        foreach ($arg in '-NoProfile','-File',"$root/web-live.ps1",'-Main',$main,'-Window',"$id") {$psi.ArgumentList.Add($arg)}
+        if ($FlightWindow -and $background) {
+            $psi.ArgumentList.Add('-ReadOnlyPid')
+            $psi.ArgumentList.Add("$($win.pid)")
+        }
+        function Send-Web($request) {
+            $watch=[Diagnostics.Stopwatch]::StartNew()
+            $worker.StandardInput.WriteLine(($request | ConvertTo-Json -Compress))
+            $reply=$worker.StandardOutput.ReadLineAsync()
+            if (!$reply.Wait(7000) -or !$reply.Result) {throw 'No live response'}
+            $r=$reply.Result | ConvertFrom-Json
+            if ($r.ok) {$samples[$request.op].Add($watch.ElapsedMilliseconds)}
+            if ($Rounds -eq 1 -or (!$r.ok -and $r.error -ne 'stale_observation')) {Write-Host "$($request.op) $($watch.ElapsedMilliseconds) ms $($r.error) $($r.label)"}
+            $r
+        }
+        $worker=[Diagnostics.Process]::Start($psi)
+        try {
+            if ($FlightWindow) {
+                if ($CheckBackground) {
+                    if (!$background) {throw 'Expected background mode'}
+                    foreach ($op in 'invoke','scan','read') {
+                        if ((Send-Web @{op=$op}).error -ne 'read_only') {throw 'Read-only guard failed'}
+                    }
+                }
+                . "$PSScriptRoot/flight.ps1"
+                return
+            } elseif ($Rare) {
+                . "$PSScriptRoot/web-rare.ps1"
+            } elseif ($Chinese) {
+                . "$PSScriptRoot/web-zh.ps1"
+            } elseif ($Navigation) {
+                foreach ($round in 1..$Rounds) {
+                    $scan=Send-Web @{op='scan'}
+                    $duplicates=@($scan.controls | Where-Object {$_[2] -eq 'Details'})
+                    if ($duplicates.Count -ne 2) {throw 'Expected two Details buttons'}
+                    $bad=@{op='invoke';observation_id=$scan.observation_id;index=$duplicates[0][0];text='Details';expect='Wrong'}
+                    if ((Send-Web $bad).error -ne 'ambiguous_label') {throw 'Duplicate accepted'}
+                    foreach ($step in @(@('Open order','Confirm','Order'),@('Confirm','Confirmed',''),@('Return to list','Open order','List'))) {
+                        $rows=@($scan.controls | Where-Object {$_[2] -ceq $step[0]})
+                        if ($rows.Count -ne 1) {throw "Missing $($step[0])"}
+                        $req=@{op='invoke';observation_id=$scan.observation_id;index=$rows[0][0];text=$step[0];expect=$step[1]}
+                        if ($step[2]) {$req.expect_title="Slidehand Lab Web Fixture - $($step[2])"}
+                        $result=Send-Web $req
+                        if (!$result.verified -or $result.navigated -ne [bool]$step[2]) {throw "Unverified $($step[0]) $($result.error)"}
+                        $scan=Send-Web @{op='scan'}
+                        if ((Send-Web $req).error -ne 'stale_observation') {throw 'Replay accepted'}
+                    }
+                }
+            } else {
+            $pairs=[Collections.Generic.List[object]]::new()
+            foreach ($labels in @(@('Run test','Complete'),@('Check link','Visited'))) {
+                for ($j=0;$j -lt $Rounds;$j++) {$pairs.Add(@($labels[$j%2],$labels[1-$j%2]))}
+            }
+            foreach ($pair in $pairs) {
+                $scan=Send-Web @{op='scan'}
+                if (!$scan.ok) {throw $scan.error}
+                $row=$scan.controls | Where-Object {$_[2] -eq $pair[0]}
+                if (!$row -or $scan.controls.Count -ne 2) {throw 'Incorrect selection'}
+                $req=@{op='invoke';observation_id=$scan.observation_id;index=$row[0];text='wrong';expect=$pair[1]}
+                if ((Send-Web $req).error -ne 'stale_observation') {throw 'Wrong label accepted'}
+                if ($ReadOnly) {continue}
+                $req.text=$pair[0]
+                if (!(Send-Web $req).verified) {throw 'Dispatch failed'}
+                if ((Send-Web $req).error -ne 'stale_observation') {throw 'Replay accepted'}
+            }
+            }
+            Write-Host "First scan $($samples.scan[0]) ms"
+            $samples.scan.RemoveAt(0)
+            foreach ($op in 'scan','invoke') {
+                $times=@($samples[$op] | Sort-Object)
+                if ($times.Count) {Write-Host "$op n=$($times.Count) median=$($times[[math]::Ceiling($times.Count*0.50)-1]) p95=$($times[[math]::Ceiling($times.Count*0.95)-1]) max=$($times[-1]) ms"}
+            }
+            if ($Escape) {
+                $timer=[Diagnostics.Stopwatch]::StartNew()
+                [IO.File]::WriteAllText("$env:ACU_HOME/rust-session/cancel",'esc')
+                if (!$worker.WaitForExit(2000)) {throw 'Worker survived cancel'}
+                Write-Host "Cancel exit $($timer.ElapsedMilliseconds) ms"
+            }
+        } finally {
+            $worker.StandardInput.Close()
+            if (!$worker.WaitForExit(2000)) {$worker.Kill()
+                throw 'Worker did not exit'}
+        }
+        return
+    }
+    if ($NetTest) {
+        Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+        $element=[Windows.Automation.AutomationElement]::FromHandle([IntPtr]$id)
+        $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Document)
+        $scope=[Windows.Automation.TreeScope]::Descendants
+        for ($i=0;$i -lt 15;$i++){
+            $docs=$element.FindAll($scope,$condition)
+            if ($docs.Count) {break}
+            Start-Sleep -Milliseconds 50
+        }
+        if ($docs.Count -ne 1) {throw "Documents $($docs.Count)"}
+        foreach ($pair in @(@('Run test','Complete'),@('Check link','Visited'))) {
+            $timer=[Diagnostics.Stopwatch]::StartNew()
+            $find=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$pair[0])
+            $btn=$docs[0].FindFirst($scope,$find)
+            Write-Host "$($btn.Current.ControlType.ProgrammaticName) $($timer.ElapsedMilliseconds) ms"
+            if ($ReadOnly) {continue}
+            if (!$btn -or (Test-Path "$env:ACU_HOME/rust-session/cancel")) {throw 'Stopped'}
+            $btn.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $next=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$pair[1])
+            while (!$docs[0].FindFirst($scope,$next)) {
+                if ($timer.ElapsedMilliseconds -gt 2000){throw 'Missing result'}
+                Start-Sleep -Milliseconds 20
+            }
+            Write-Host "$($pair[1]) confirmed in $($timer.ElapsedMilliseconds) ms"
+        }
+        return
+    }
+    function Read-LabWeb {
+        $timer=[Diagnostics.Stopwatch]::StartNew()
+        $s=& $lab web scan --main $main --window $id | ConvertFrom-Json
+        Write-Host "Scan $($timer.ElapsedMilliseconds) ms $($s.source) $($s.reason) IA2=$($s.ia2_available)"
+        if (!$s.ok -or $s.source -notin 'uia','ocr') {
+            Write-Host "Fixture visible: $(($s | ConvertTo-Json -Depth 12) -match 'Run test|Check link')"
+            $raw=& $cu snapshot --window $id --no-screenshot | ConvertFrom-Json
+            $raw.state.uia.elements | Group-Object control_type | Select-Object Name,Count | Out-Host
+            $raw.state.uia.elements | Where-Object { $_.control_type -eq 'Document' -or $_.name -eq 'Run test' } | Select-Object control_type,offscreen,rect | Out-Host
+            throw "Scan failed $($s.error.message)"
+        }
+        $s
+    }
+    $s=Read-LabWeb
+    foreach ($pair in @(@('Run test','Complete'),@('Check link','Visited'))) {
+        $row=$s.controls | Where-Object {$_[2] -eq $pair[0]}
+        if (!$row -or ($s.source -eq 'uia' -and $s.controls.Count -ne 2)) {throw "Unexpected controls $($s.controls | ConvertTo-Json -Compress)"}
+        $op=if($s.source -eq 'uia'){'invoke'}else{'click-text'}
+        $params=@('web',$op,'--main',$main,'--window',$id,'--observation-id',$s.observation_id,'--index',$row[0],'--text')
+        $wrong=& $lab @params 'wrong' | ConvertFrom-Json
+        if ($wrong.error.code -ne 'stale_observation') {throw "Wrong target $($wrong.error.message)"}
+        if ($ReadOnly) {
+            $s=Read-LabWeb
+            $expired=& $lab @params $pair[0] --dry-run | ConvertFrom-Json
+            if ($expired.error.code -ne 'stale_observation') {throw 'Expired scan accepted'}
+            $params[7]=$s.observation_id
+            $preview=& $lab @params $pair[0] --dry-run | ConvertFrom-Json
+            for ($retry=0;$retry -lt 2 -and $preview.error.code -eq 'frame_changed';$retry++) {
+                Start-Sleep -Milliseconds 400
+                $s=Read-LabWeb
+                $params[7]=$s.observation_id
+                $preview=& $lab @params $pair[0] --dry-run | ConvertFrom-Json
+            }
+            if (!$preview.ready -or $preview.dispatched) {throw "Preflight failed $($preview.error.message)"}
+            continue
+        }
+        $hit=& $lab @params $pair[0] | ConvertFrom-Json
+        if ($hit.error.code -eq 'frame_changed') {
+            $s=Read-LabWeb
+            $params[7]=$s.observation_id
+            $hit=& $lab @params $pair[0] | ConvertFrom-Json
+        }
+        if (!$hit.dispatched) {throw "Invoke failed $($hit.error.message)"}
+        $twice=& $lab @params $pair[0] | ConvertFrom-Json
+        if ($twice.error.code -ne 'no_observation') {throw 'Replay guard failed'}
+        $s=Read-LabWeb
+        if (!($s.controls | Where-Object {$_[2] -eq $pair[1]})) {throw 'Missing result'}
+    }
+    if ($ReadOnly) {'Edge button and link preflight, wrong label and expired observation passed'}
+    else {'Edge button, link, wrong label and replay guards passed'}
+} finally {
+    if ($coverForm) {$coverForm.Dispose()}
+    if ($cu -and (Test-Path "$env:ACU_HOME/rust-session")) {$null=& $cu session stop}
+    if ($task) {
+        $null=& $cu host stop
+        Unregister-ScheduledTask -TaskName $task -Confirm:$false
+    }
+    if (!$FlightWindow -and $edge -and !$edge.HasExited) {
+        [void]$edge.CloseMainWindow()
+        if (!$edge.WaitForExit(2500)) {$edge.Kill($true)}
+        Start-Sleep -Milliseconds 500
+    }
+    $env:ACU_HOME=$old
+    if ([IO.Path]::GetDirectoryName($temp) -eq $base -and (Split-Path $temp -Leaf) -match '^web-[a-f0-9]{32}$') {Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction Continue}
+}

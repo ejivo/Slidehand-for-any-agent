@@ -17,6 +17,8 @@ struct ButtonCache {
 mod button;
 #[path = "changes.rs"]
 mod changes;
+#[path = "web.rs"]
+pub(crate) mod web;
 #[cfg(test)]
 #[path = "uia_lab.rs"]
 mod uia_lab;

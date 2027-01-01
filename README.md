@@ -2,32 +2,19 @@
 
 本分支独立研究 Windows 控件定位和本地执行。**实验功能不合并到主分支，也不随稳定版安装或更新。** 想参与测试的用户需单独下载实验包。
 
-## 下载状态
+## 下载与使用
 
-[下载实验源码 ZIP](https://github.com/ejivo/Slidehand-for-any-agent/archive/refs/heads/experiment/windows-acceleration.zip) · [Windows 稳定版](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/v0.4.3)
+[Lab 0.2.0 附属包与校验清单](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/lab-v0.2.0) · [Windows 主包 0.4.4](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/v0.4.4)
 
-**Lab 0.1.1 必须配合 Slidehand 0.4.3 Windows x64 主包使用。** 只注册主包的 slidehand 插件。主包提供覆盖层、托管进程、MCP 清单与 Skill 入口，独显识别沿用主包同版本 GPU 附属包。
+在已打开的 Edge 页面上读取正文、定位按钮和链接，执行后核验页面变化。后台模式仅支持读取指定窗口，不抢焦点。详见[中文接入指南](guides/package-web.md)和[接口与测试记录](guides/web.md)。
 
-## 安装和卸载
-
-先解压主包，再将 `slidehand-lab-0.1.1-win-x64-addon.zip` 解压到另一个目录。关闭主包会话和 MCP 进程。在扩展目录使用 PowerShell 7 执行下列命令，将路径换为主包所在目录。
-
-```powershell
-.\install.ps1 -Main C:\Slidehand
-C:\Slidehand\cu.exe doctor
-```
-
-确认 version 为 0.4.3、lab_version 为 0.1.1 后重新加载主插件。脚本更新 cu.exe、bin/cu-overlay.exe、bin/desktop-input.dll、batch.skill.md 和 keyboard.skill.md，原件保存在主目录的 .slidehand-lab-0.1.1。保留该目录和扩展安装文件。配置、截图和 GPU 文件保持原样。
-
-启用覆盖层时，点击和直接调用按钮等操作会在目标位置显示约半秒的蓝色光圈。它表示已发出操作，页面结果仍需验证。光圈不移动系统光标，沿用覆盖层的录屏设置。已安装旧版 Lab 时，先用原扩展卸载，再安装本包。
-
-升级主包前请关闭会话，用同一份扩展执行 `.\install.ps1 -Main C:\Slidehand -Uninstall`。若哈希不符，脚本会拒绝覆盖，请检查本地修改。
+使用 Windows x64、PowerShell 7.4 及以上版本和完整的 Slidehand 0.4.4 或更高兼容主包。核验 ZIP 的 SHA-256 后解压至独立目录，运行 `.\lab.exe doctor`。只注册主包，使用 CLI 会话。当前不支持 MCP 已占用的会话。不要用旧版 install.ps1 覆盖主程序，也不要将新版 ZIP 交给 0.4.4 主包的旧版扩展安装入口。
 
 ## 从源码构建
 
-使用下文的构建环境，在分支源码根目录运行 `.\build-native.ps1 -MainArchive .\slidehand-0.4.3-win-x64.zip`，生成扩展 ZIP 和 SHA-256 清单。用 `.\tests\addon.ps1 -Archive .\slidehand-0.4.3-win-x64.zip` 检查安装和恢复。
+准备 Rust MSVC 工具链和 Windows SDK，在分支源码根目录运行 `.\build-web.ps1 -MainArchive .\slidehand-0.4.4-win-x64.zip`，生成扩展 ZIP 和 SHA-256 清单。
 
-## 最新进展 · 本地连续操作与控件树
+## 历史实验 · 本地连续操作与控件树
 
 批次可按名称定位按钮、等待下一步就绪，并通过 `button-delta` 查询状态变化。简单窗口复用已观察的按钮，复杂布局回退到完整遍历。完整观察批量读取 UIA 属性，执行前仍实时核验目标。
 
@@ -49,7 +36,7 @@ C:\Slidehand\cu.exe doctor
 
 单控件复查和全树读取的工作量不同。测试覆盖禁用、恢复、改名、移动、删除和后台拦截。首轮使用不同的测试窗体，两轮全树数据不宜直接比较。
 
-## 复现
+## 历史实验复现（使用 lab-v0.1.1 标签）
 
 在已解锁的 Windows x64 桌面使用 PowerShell 7、Rust MSVC 工具链、Visual Studio C++ 构建工具和 .NET Framework 4.x 的 C# 编译器。解压后在仓库根目录执行以下命令。
 

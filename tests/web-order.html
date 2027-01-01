@@ -1,0 +1,8 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Slidehand Lab Web Fixture - Order</title>
+<style>body{padding:60px;font:20px Arial}button,a{font:inherit;padding:12px}</style>
+<h1>Order 03</h1>
+<button hidden onclick="this.disabled=true;setTimeout(()=>{this.textContent='Confirmed';this.disabled=false},250)">Confirm</button>
+<a href="web-list.html">Return to list</a>
+<script>setTimeout(()=>document.querySelector('button').hidden=false,350)</script>
