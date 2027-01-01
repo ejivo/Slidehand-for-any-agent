@@ -29,6 +29,7 @@ function Add-SkillGuides([string]$root, [hashtable]$entries) {
 }
 $win = @{}
 $win['update.ps1']="$base/update.ps1"
+$win['lab-host.ps1']="$base/lab-host.ps1"
 $win['.mcp.json'] = "$base/.mcp.json"
 $win['mcp.json'] = "$base/mcp.json"
 $mac = @{}
@@ -61,6 +62,15 @@ foreach ($file in @('LICENSE','Privacy.md','ThirdPartyNotices.txt')) { $gpu["gpu
 foreach ($file in @('PP-OCRv6_det_small.onnx','PP-OCRv6_rec_small.onnx')) { $gpu["gpu/$file"]="$GpuSource/rapidocr/models/$file" }
 foreach ($file in @('LICENSE','MODEL_LICENSES.md')) { $gpu["gpu/rapidocr/$file"]="$GpuSource/rapidocr-3.10.1.dist-info/licenses/$file" }
 $expected = Import-PowerShellDataFile -LiteralPath "$base/gpu-hashes.psd1"
+$gpuVersions = Import-PowerShellDataFile -LiteralPath "$base/gpu-versions.psd1"
+$keys = [string[]]$expected.Keys
+[Array]::Sort($keys,[StringComparer]::Ordinal)
+$index = ($keys | ForEach-Object { "$_ $($expected[$_].ToUpperInvariant())" }) -join "`n"
+$fingerprint = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($index)))
+$gpuVersion = $gpuVersions[$fingerprint]
+if ($gpuVersion -notmatch '^\d+\.\d+\.\d+$' -or @($gpuVersions.Keys | Where-Object { $gpuVersions[$_] -eq $gpuVersion }).Count -ne 1) {
+    throw "Register a unique GPU version for $fingerprint in gpu-versions.psd1"
+}
 if ($gpu.Count -ne $expected.Count) { throw 'GPU file list and pinned hashes differ' }
 foreach ($key in $gpu.Keys) {
     $path = $gpu[$key]
@@ -90,12 +100,34 @@ Copy-Item -LiteralPath "$base/native/target/release/cu-host.exe" -Destination "$
 if ((& "$base/cu.exe" doctor | ConvertFrom-Json).version -ne $version) { throw 'version mismatch' }
 $win['README.md'] = "$base/native/target/windows-package-readme.md"
 [IO.File]::WriteAllText($win['README.md'], [IO.File]::ReadAllText("$base/docs/windows.md").Replace('../assets/slidehand.png','assets/slidehand.png'))
-Write-PluginArchive 'win-x64-gpu' $gpu $version
+$gpuArchive = "slidehand-$gpuVersion-win-x64-gpu.zip"
+if (Test-Path -LiteralPath "$base/$gpuArchive") {
+    $archive = [IO.Compression.ZipFile]::OpenRead("$base/$gpuArchive")
+    try {
+        if ($archive.Entries.Count -ne $expected.Count) { throw 'GPU archive file count mismatch' }
+        foreach ($key in $expected.Keys) {
+            $entry = $archive.GetEntry($key)
+            if (!$entry) { throw "Missing GPU archive entry: $key" }
+            $stream = $entry.Open()
+            try {
+                if ((Get-FileHash -InputStream $stream).Hash -ne $expected[$key]) { throw "GPU archive mismatch: $key" }
+            } finally { $stream.Dispose() }
+        }
+    } finally { $archive.Dispose() }
+    Write-Host "Verified existing $gpuArchive"
+} else {
+    Write-PluginArchive 'win-x64-gpu' $gpu $gpuVersion
+}
 $win['LICENSE']="$base/LICENSE"
 $files=@{}
 foreach ($key in $win.Keys) { $files[$key]=(Get-FileHash -LiteralPath $win[$key]).Hash }
 $inventory="$base/native/target/package-files.json"
-@{version=$version;files=$files;gpu=$expected} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $inventory -Encoding utf8
+@{version=$version;files=$files;gpu=$expected;gpu_version=$gpuVersion} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $inventory -Encoding utf8
 $win['package-files.json']=$inventory
 Write-PluginArchive 'win-x64' $win $version
+if ($WindowsOnly) {
+    @("slidehand-$version-win-x64.zip",$gpuArchive) | ForEach-Object {
+        "$((Get-FileHash -LiteralPath "$base/$_").Hash)  $_"
+    } | Set-Content -LiteralPath "$base/slidehand-$version-SHA256SUMS.txt" -Encoding ascii
+}
 if (!$WindowsOnly) { Write-PluginArchive 'macos-source' $mac $macVersion }

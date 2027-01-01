@@ -3,6 +3,16 @@ if (!(Test-Path -LiteralPath $entry -PathType Leaf)) {
     throw 'Missing cu.exe. Extract the complete Windows Rust package.'
 }
 
+if ($args.Count -gt 0 -and $args[0] -ceq 'lab') {
+    if ($args.Count -notin 3,5 -or $args[1] -cne '--window' -or $args[2] -notmatch '^[1-9][0-9]*$' -or
+        ($args.Count -eq 5 -and ($args[3] -cne '--read-only-pid' -or $args[4] -notmatch '^[1-9][0-9]*$'))) {
+        throw 'Usage: cu.ps1 lab --window ID [--read-only-pid PID]'
+    }
+    $options=@{Window=[long]$args[2]}
+    if ($args.Count -eq 5) {$options.ReadOnlyPid=[int]$args[4]}
+    & "$PSScriptRoot/lab-host.ps1" @options
+    return
+}
 $provisionHost = $args.Count -eq 2 -and $args[0] -ceq 'host' -and $args[1] -ceq 'provision'
 $startManagedHost = $args.Count -ge 3 -and $args[0] -ceq 'session' -and $args[1] -ceq 'start' -and
     ('--agent-managed' -cin $args -or '--agent-managed=true' -cin $args)

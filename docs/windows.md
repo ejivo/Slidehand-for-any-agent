@@ -6,14 +6,14 @@
 
 ![Slidehand Windows 蓝色覆盖层与窗口坐标观察预览](assets/windows-overlay-preview.jpg)
 
-解压 `slidehand-0.4.4-win-x64.zip` 后，先用 PowerShell 在插件根目录运行下面两条命令。它们不启动桌面控制，也无需安装 GPU 包。
+解压 `slidehand-0.4.5-win-x64.zip` 后，先用 PowerShell 在插件根目录运行下面两条命令。它们不启动桌面控制，也无需安装 GPU 包。
 
 ```powershell
 .\cu.exe doctor
 .\cu.exe analyze --file .\assets\ocr-check.png
 ```
 
-检查版本是否为 0.4.4，再看 `vision.text` 中是否出现 `TEST 123`。若文字为空，检查 Windows 的英语 OCR 语言组件。测试图只验证文字识别，无法证明桌面输入权限或独显加速可用。
+检查版本是否为 0.4.5，再看 `vision.text` 中是否出现 `TEST 123`。若文字为空，检查 Windows 的英语 OCR 语言组件。测试图只验证文字识别，无法证明桌面输入权限或独显加速可用。
 
 从 Agent Computer Use 升级时，先结束旧会话并停用旧插件。在新的目录导入 Slidehand。手动注册 MCP 时可以保留原服务别名并更新程序路径。若任务使用独立宿主，切换目录后重新执行 `.\cu.ps1 host provision`。
 
@@ -23,9 +23,9 @@
 
 `page.known` 表示结构曾出现过，`seen_next` 是曾经到达的页面 ID。相同结构可能对应不同内容，浏览器按应用归类。每次操作都需核对实时控件。连续快照开启 `delta` 可在同一会话返回之前页面时对比该页。缺少对应报告就重新取完整快照。跨会话保留结构指纹，首帧仍重新扫描。
 
-更新前退出 Slidehand 和 MCP，在独立目录解压并核对可信来源的新版 ZIP。用 PowerShell 7 从新版目录运行 `.\update.ps1 -Main 'C:\Slidehand'`，路径指向原安装目录。脚本按清单替换程序并自检，成功后删除临时备份，普通错误时回滚。保留用户配置、摘要和匹配的 GPU 文件。GPU 文件有变化时，先把同版 GPU 包解压到新版目录。
+更新前退出 Slidehand 和 MCP，在独立目录解压并核对可信来源的新版 ZIP。用 PowerShell 7 从新版目录运行 `.\update.ps1 -Main 'C:\Slidehand'`，路径指向原安装目录。脚本按清单替换程序并自检，成功后删除临时备份，普通错误时回滚。保留用户配置、摘要和匹配的 GPU 文件。GPU 文件有变化时，先把清单指定的 GPU 包解压到新版目录。
 
-## 0.4.4 的 MCP 接入
+## 0.4.5 的 MCP 接入
 
 用户按下实体 Esc 后，Slidehand 中止桌面操作，阻止自动重启，并通过 MCP 的 `notifications/message` 通知宿主。请将 `params.logger=slidehand` 且 `params.data.code=user_cancelled` 的事件接到宿主的停止当前任务接口，取消剩余工具调用并回到待命。宿主只记录日志时无法强制中断模型推理，后续桌面调用会返回不可重试的 `user_cancelled`。CLI 通过命令结果传递取消状态。
 
@@ -62,9 +62,9 @@ expect-text 和 click-label 在等待时监听目标进程的可访问性事件�
 
 ## 可选独显组件
 
-按主包文件名选择同一版本的独显附属包。没有匹配包时继续使用 Windows OCR。
+原生 GPU 组件独立编号。主包 0.4.5 使用 `slidehand-0.4.0-win-x64-gpu.zip`。此前标为 0.4.1 至 0.4.4 的原生 GPU 包内容完全相同，已安装时无需重新下载。后续按主包 `package-files.json` 的 `gpu_version` 选包。没有匹配包时继续使用 Windows OCR。
 
-| 主包后缀 | 同版本附属包后缀 | 使用方式 |
+| 主包后缀 | 附属包后缀 | 使用方式 |
 |---|---|---|
 | Slidehand 的 `win-x64.zip` | `win-x64-gpu.zip` | 按下文操作 |
 | 旧版 `win-x64-rust.zip` | `win-x64-gpu.zip` | 按对应版本说明解压 |
@@ -185,7 +185,7 @@ CLI 返回 UTF-8 JSON。`snapshot --save-screenshot <路径.png>` 可把截图�
 
 完整 Windows 包在 PowerShell 7 执行 `.\build-native.ps1 -WindowsOnly`。需要 .NET Framework 4 的 C# 编译器和 System.Web.Extensions。构建包括 desktop-input.dll 与 batch-input.exe。单独更新 cu.exe 时须保证配套文件来自同一构建。
 
-Windows 构建默认生成同版 Rust 主包和独显附属包。发布时把两份 ZIP 一起放入 GitHub Release 附件。独显文件缺失或与 `gpu-hashes.psd1` 不符会中止构建。仅构建 macOS 时用 `-MacOnly`，无需准备独显依赖。
+每次 Windows 发布都附带主包和对应的 GPU ZIP。构建脚本按 `gpu-hashes.psd1` 校验文件，依据 `gpu-versions.psd1` 中的内容摘要复用已验证的 GPU 包。仅当文件变化时更新哈希并为新摘要登记独立版本，保留旧记录。文件缺失、哈希不符、版本未登记或重复时中止构建。仅构建 macOS 时用 `-MacOnly`，无需准备独显依赖。
 
 首次构建可用以下命令准备独立依赖目录，仅用于提取 DLL、模型和许可证。也可以用 `-GpuSource` 指定已有的 `site-packages`。默认依次查找 `.gpu-build` 和 `.smoke-gpu-ocr` 下的 `Lib/site-packages`。
 
@@ -226,6 +226,24 @@ Copy-Item overlay-src/target/release/cu-overlay.exe bin/cu-overlay.exe
 ```
 
 查看 `doctor` 的 `lab.ready`。卸载用 `.\update.ps1 -Main 'C:\Slidehand' -RemoveLab`。主包核验最低版本、接口和已知二进制哈希。只有包含实验命令的 batch 使用兼容执行器，支持 expect-button、invoke-button、button-delta、带 expect-ready 的 key 和同批快照。跨批次不保留旧执行器的进程内缓存，普通动作请单独提交。实验批次内的快照不更新主包摘要。
+
+#### 0.4.5 的浏览器控件接口
+
+此接口配合 Lab 0.2.1 使用。主包负责会话、请求调度和输入，Lab 在同一进程内查找浏览器控件并核验结果。常规主包命令不依赖这个组件。使用主包 0.4.4 时请按 Lab 随包说明运行兼容入口，勿替换主包脚本。
+
+把 Lab 0.2.1 的 `web-live.ps1` 放到主包的 `lab-web\web-live.ps1`。主包加载前校验脚本内容，缺失时报 `lab_not_installed`，不匹配时报 `lab_incompatible`。关闭调用进程后移走该文件即可卸载此组件。
+
+用 PowerShell 7.4 及以上版本启动主包 CLI 会话，从窗口列表找到前台浏览器的编号，替换 123。
+
+```powershell
+.\cu.exe session start
+.\cu.exe windows
+pwsh -NoProfile -File .\cu.ps1 lab --window 123
+```
+
+保持标准输入打开，每行发送一个 JSON 对象，先发 `{"op":"scan"}`。主包接受单步 `invoke` 或 2 至 12 步的 `chain`。请求示例见配套 Lab 的 `guides/web.md`。后台仅允许追加 `--read-only-pid 456` 绑定实际进程后发送 `{"op":"read","pin":true}`。不要复用 MCP 占用的会话。
+
+操作结果不明时停止并重新观察，禁止自动重试。用户按 Esc 后停止任务并待命。结束调用时关闭标准输入，任务完成后用 `.\cu.exe session stop` 结束主包会话。
 
 </details>
 

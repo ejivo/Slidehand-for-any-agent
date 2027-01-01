@@ -1,0 +1,4 @@
+# SHA-256 of ordinal-sorted "path SHA256" rows joined with LF, no final LF.
+@{
+    'BACD7586816DEB2A65F0D8A5D5BBF44689A584A9E97E4AE31889A1BBA4B72045' = '0.4.0'
+}
