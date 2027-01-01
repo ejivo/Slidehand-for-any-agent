@@ -48,8 +48,7 @@ function Invoke-AcuTestCli {
 
 $fixture = Join-Path $base 'fixture.exe'
 $status = Join-Path $base 'events.log'
-$compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $compiler /nologo /target:winexe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/out:$fixture" "$PSScriptRoot\NativeInputFixture.cs"
+& "$PSScriptRoot/build-legacy-fixture.ps1" -Fixture $fixture
 if ($LASTEXITCODE) { throw 'Could not build the input fixture.' }
 $fixtureProcess = $null
 $testTask = $null
@@ -130,15 +129,17 @@ try {
     $x = [int]($button.rect[0] + $button.rect[2] / 2 - $frame.state.screenshot.origin_x)
     $y = [int]($button.rect[1] + $button.rect[3] / 2 - $frame.state.screenshot.origin_y)
     $started = [Diagnostics.Stopwatch]::StartNew()
-    $click = Invoke-AcuTestCli click --window $window --x $x --y $y --no-refresh
+    $click = Invoke-AcuTestCli click --window $window --x $x --y $y --preview 320
     $clickMilliseconds = $started.Elapsed.TotalMilliseconds
+    if (!$click.preview.ok -or $click.preview.width -ne 320 -or !(Test-Path -LiteralPath $click.preview.path) -or !$click.preview.observation_id) { throw "Missing click preview $($click | ConvertTo-Json -Depth 5 -Compress)" }
+    Write-Output "Preview $($click.preview_ms) ms"
     if ($LabEngine -and $click.executor -ne 'lab') {throw 'Expected Lab to perform click'}
     if ($Managed) {
         ConvertTo-Json -InputObject (,@('scroll','--window',"$window",'--x',"$x",'--y',"$y",'--dy','1','--input','desktop')) -Depth 4 | Set-Content -LiteralPath $steps -Encoding utf8
         $compat = & "$base\cu.ps1" batch --file $steps | ConvertFrom-Json
         if ($compat.batch.final.method -ne 'desktop-input') {throw "compat input $($compat|ConvertTo-Json -Depth 5)"}
     }
-    Invoke-AcuTestCli scroll --window $window --x $x --y $y --dy -2 --no-refresh | Out-Null
+    Invoke-AcuTestCli scroll --window $window --x $x --y $y --dy -2 --no-refresh --observation-id $click.preview.observation_id | Out-Null
     Invoke-AcuTestCli type --window $window --text 'AB' --no-refresh | Out-Null
     $typing = [Diagnostics.Stopwatch]::StartNew()
     Invoke-AcuTestCli type --window $window --text '测试' --no-refresh | Out-Null

@@ -11,8 +11,7 @@ $env:ACU_HOME=Join-Path $dir 'state'
 $task=$null
 $apps=@()
 $fixture=Join-Path $dir 'fixture.exe'
-$compiler=Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $compiler /nologo /target:winexe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/out:$fixture" "$PSScriptRoot\NativeInputFixture.cs"
+& "$PSScriptRoot/build-legacy-fixture.ps1" -Fixture $fixture
 if ($LASTEXITCODE){throw 'Fixture build failed'}
 function Get-FixtureWindow($owner) {
     $list=(& $exe windows | ConvertFrom-Json).windows

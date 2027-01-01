@@ -350,13 +350,17 @@ pub(super) fn bitmap(w: i32, h: i32, draw: impl FnOnce(HDC, HDC) -> bool) -> R<V
         result
     }
 }
-pub fn capture(win: &V) -> R<(i32, i32, image::RgbaImage)> {
+pub fn capture_rect(win: &V) -> R<[i32; 4]> {
     let [x, y, w, h]: [i32; 4] = serde_json::from_value(win["rect"].clone())?;
     let [l, t, sw, sh] = bounds();
     let left = x.max(l);
     let top = y.max(t);
     let width = (x + w).min(l + sw) - left;
     let height = (y + h).min(t + sh) - top;
+    Ok([left, top, width, height])
+}
+pub fn capture(win: &V) -> R<(i32, i32, image::RgbaImage)> {
+    let [left, top, width, height] = capture_rect(win)?;
     let mut pixels = bitmap(width, height, |dc, s| unsafe {
         BitBlt(dc, 0, 0, width, height, s, left, top, SRCCOPY | CAPTUREBLT) != 0
     })?;

@@ -6,6 +6,7 @@ fn managed(p: &Path) -> bool {
             .and_then(|s| s.to_str())
             .and_then(|s| {
                 s.strip_prefix("window-")
+                    .or_else(|| s.strip_prefix("preview-").filter(|_| p.extension().is_some_and(|e| e == "png")))
                     .or_else(|| s.strip_prefix("delta-"))
             })
             .is_some_and(|id| {
@@ -117,6 +118,7 @@ mod tests {
         for name in [
             "window-123.json",
             "window-456.png",
+            "preview-456.png",
             "delta-4-0123456789abcdef0123456789abcdef.json",
         ] {
             assert!(managed(Path::new(name)))

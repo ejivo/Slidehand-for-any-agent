@@ -8,7 +8,7 @@
 {"window":123,"activate":true,"controls":true}
 ```
 
-普通快照不会主动切换焦点。切换到已知窗口时用 `activate:true`。默认使用快速 OCR，设置 `controls:true` 可同时获取 UIA 节点。操作方法见[控件指南](./controls.skill.md)。
+普通快照不会主动切换焦点。切换到已知窗口时用 `activate:true`。读浏览器当前页默认只调一次 `acu_snapshot`，命令行对应 `snapshot --window 123 --fast --llm`。程序先检查可见正文，同一文档连续两次内容相同且文字足够时返回 `state.source=uia_document` 和 `state.text`。正文不足时再走 OCR。若 `truncated=true` 则只返回了部分内容。找具体控件时传 `find` 或 `controls:true`，需要图片时传 `include_image:true`。操作方法见[控件指南](./controls.skill.md)。
 
 | 命令行请求 | 用途 |
 |---|---|

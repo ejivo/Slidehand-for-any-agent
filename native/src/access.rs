@@ -118,6 +118,75 @@ fn walk(id: usize, depth: u64, limit: usize, raw: bool) -> R<Vec<(Element, Vec<i
         Ok(out)
     }
 }
+// Resolve the document under the viewport, excluding browser chrome and other tabs.
+pub(super) fn document_text(id: usize) -> R<(Vec<i32>, Vec<String>, bool)> {
+    use windows::Win32::{Foundation::POINT, System::Variant::VARIANT};
+    let (api, window) = root(id)?;
+    unsafe {
+        let bounds = window.CurrentBoundingRectangle()?;
+        let mut node = api.ElementFromPoint(POINT {
+            x: bounds.left.midpoint(bounds.right),
+            y: bounds.top.midpoint(bounds.bottom),
+        })?;
+        let walker = api.RawViewWalker()?;
+        let mut document = None;
+        for _ in 0..40 {
+            if api.CompareElements(&node, &window)?.as_bool() {
+                break;
+            }
+            if node.CurrentControlType()? == UIA_DocumentControlTypeId {
+                document = Some(node.clone());
+            }
+            node = walker.GetParentElement(&node)?;
+        }
+        if !api.CompareElements(&node, &window)?.as_bool() {
+            return err("document_unavailable");
+        }
+        let doc = document.ok_or("document_unavailable")?;
+        let key = identity(&doc)?;
+        let region = doc.CurrentBoundingRectangle()?;
+        let condition = api.CreatePropertyCondition(
+            UIA_ControlTypePropertyId, &VARIANT::from(UIA_TextControlTypeId.0),
+        )?;
+        let cache = api.CreateCacheRequest()?;
+        for property in [UIA_NamePropertyId, UIA_IsPasswordPropertyId,
+            UIA_IsOffscreenPropertyId, UIA_BoundingRectanglePropertyId] {
+            cache.AddProperty(property)?;
+        }
+        cache.SetAutomationElementMode(AutomationElementMode_None)?;
+        let nodes = doc.FindAllBuildCache(TreeScope_Descendants, &condition, &cache)?;
+        let mut lines = Vec::new();
+        let mut remaining = 3200;
+        let count = nodes.Length()?;
+        let mut truncated = count > 2000;
+        for i in 0..count.min(2000) {
+            let element = nodes.GetElement(i)?;
+            if element.CachedIsPassword()?.as_bool() || element.CachedIsOffscreen()?.as_bool() {
+                continue;
+            }
+            let r = element.CachedBoundingRectangle()?;
+            if r.left >= region.right || r.right <= region.left || r.top >= region.bottom
+                || r.bottom <= region.top || r.right <= r.left || r.bottom <= r.top {
+                continue;
+            }
+            let name = element.CachedName()?.to_string();
+            let text = name.trim();
+            if text.is_empty() {
+                continue;
+            }
+            if remaining == 0 || lines.len() >= 192 {
+                truncated = true;
+                break;
+            }
+            let chunk: String = text.chars().take(remaining).collect();
+            truncated |= chunk.len() < text.len();
+            remaining -= chunk.chars().count();
+            lines.push(chunk);
+        }
+        Ok((key, lines, truncated))
+    }
+}
+
 pub fn tree(id: usize, a: &Args, cfg: &V) -> R<V> {
     let max = a.limit(
         "max-nodes",

@@ -12,9 +12,9 @@ fn tools() -> V {
          "inputSchema":{"type":"object","properties":{"action":{"enum":["start","status","stop","resume"],"type":"string"}},"required":["action"],"additionalProperties":false}},
         {"name":"acu_windows","description":"List windows in the current control session.",
          "inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
-        {"name":"acu_snapshot","description":"Use OCR rows first. Use find for labels, controls for UI Automation, delta for changes including revisits. Reuse only a retained base_id. page.known is a structural hint. Verify live targets. Request include_image only for visual or unresolved targets. Coordinates are screenshot pixels.",
-         "inputSchema":{"type":"object","properties":{"window":{"type":"integer","minimum":1},"activate":{"type":"boolean"},"controls":{"type":"boolean"},"find":{"type":"string","minLength":1},"delta":{"type":"boolean"},"base_id":{"type":"string"},"local_ocr":{"type":"boolean"},"include_image":{"type":"boolean"}},"additionalProperties":false}},
-        {"name":"acu_batch","description":"Run 1-24 desktop CLI argument arrays in order. Use snapshot, expect-text, click-label, click, move, scroll, hold, drag, type, key, key-down, key-up, select, perform, set-value. Default input gap 1 s with verified fast paths. Set --action-gap-ms 1000..5000 for slow targets. Add --verify-text LABEL and optional --verify-ms 0..5000 to check text after a step. Stop on failure. Do not replay if phase=verify. summary=true omits the last result.",
+        {"name":"acu_snapshot","description":"For browser reading, request the default snapshot once. Use state.text when source=uia_document, otherwise inspect the OCR report. Use find for labels, controls for UI Automation, delta for changes including revisits. Reuse only a retained base_id. page.known is a structural hint. Verify live targets. Request include_image only for visual or unresolved targets. Coordinates are screenshot pixels.",
+         "inputSchema":{"type":"object","properties":{"window":{"type":"integer","minimum":1},"activate":{"type":"boolean"},"controls":{"type":"boolean"},"find":{"type":"string","minLength":1},"delta":{"type":"boolean"},"base_id":{"type":"string"},"page_region":{"type":"string","description":"Fixed button x,y,width,height in original screenshot pixels. Reuse page.verify with --verify-page."},"local_ocr":{"type":"boolean"},"include_image":{"type":"boolean"}},"additionalProperties":false}},
+        {"name":"acu_batch","description":"Run 1-24 desktop CLI argument arrays in order. Use snapshot, expect-text, click-label, click, move, scroll, hold, drag, type, key, key-down, key-up, select, perform, set-value. Default input gap 1 s with verified fast paths. Set --action-gap-ms 1000..5000 for slow targets. Add --verify-text LABEL and optional --verify-ms 0..5000 to check text after a step. For known visual states use --verify-color X,Y,RRGGBB;X,Y,RRGGBB with original screenshot coordinates after click, type, hold, scroll or key. Use --verify-page with page.verify for fixed buttons on animated backgrounds, or --verify-page ID for a previously confirmed visual page from preview.page.id (kind=visual), optionally alongside --verify-color. Requires two matching frames. Stop on failure. Do not replay if phase=verify. summary=true omits the last result.",
          "inputSchema":{"type":"object","properties":{"summary":{"type":"boolean"},"steps":{"type":"array","minItems":1,"maxItems":24,"items":{"type":"array","minItems":1,"items":{"type":"string"}}}},"required":["steps"],"additionalProperties":false}}
     ]})
 }
@@ -41,7 +41,7 @@ fn argv(name: &str, p: &V) -> R<Vec<String>> {
                     "window" if v.as_u64().is_some_and(|n| n > 0) => {
                         out.push(format!("--window={v}"))
                     }
-                    "find" | "base_id" if v.is_string() => {
+                    "find" | "base_id" | "page_region" if v.is_string() => {
                         out.push(format!("--{flag}={}", v.as_str().unwrap()))
                     }
                     "controls" if v.is_boolean() => (),
@@ -557,6 +557,8 @@ mod tests {
         assert!(Args::parse(&compact).unwrap().has("compact"));
         assert!(argv("acu_batch", &json!({"steps":[["type","--text-file=test"]]})).is_err());
         assert!(argv("acu_snapshot", &json!({"window":0})).is_err());
+        let region = argv("acu_snapshot", &json!({"window":123,"page_region":"10,20,80,32"})).unwrap();
+        assert_eq!(Args::parse(&region).unwrap().get("page-region"), Some("10,20,80,32"));
         let a =
             Args::parse(&argv("acu_snapshot", &json!({"find":"--window","delta":true})).unwrap())
                 .unwrap();

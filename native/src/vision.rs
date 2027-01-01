@@ -1,5 +1,145 @@
 use super::*;
 use image::RgbaImage;
+
+type ColorPoint = (u32, u32, [u8; 3]);
+
+pub(super) fn color_points(spec: &str) -> R<Vec<ColorPoint>> {
+    let mut points = Vec::new();
+    for entry in spec.split(';') {
+        let mut fields = entry.split(',');
+        let x = fields.next().ok_or("invalid_condition")?.parse::<u32>().map_err(|_| "invalid_condition")?;
+        let y = fields.next().ok_or("invalid_condition")?.parse::<u32>().map_err(|_| "invalid_condition")?;
+        let hex = fields.next().ok_or("invalid_condition")?;
+        if points.len() >= 8 || fields.next().is_some() || hex.len() != 6
+            || !hex.bytes().all(|c| c.is_ascii_hexdigit())
+            || points.iter().any(|&(px, py, _)| (px, py) == (x, y)) {
+            return err("invalid_condition");
+        }
+        let [_, r, g, b] = u32::from_str_radix(hex, 16)?.to_be_bytes();
+        points.push((x, y, [r, g, b]));
+    }
+    Ok(points)
+}
+
+fn colors_match(frame: &RgbaImage, points: &[ColorPoint]) -> R<bool> {
+    let mut matched = true;
+    for &(x, y, rgb) in points {
+        let pixel = frame.get_pixel_checked(x, y).ok_or("invalid_condition")?;
+        matched &= (0..3).all(|i| pixel[i].abs_diff(rgb[i]) <= 16);
+    }
+    Ok(matched)
+}
+
+#[derive(Default)]
+struct ColorCheck {
+    previous: bool,
+}
+
+impl ColorCheck {
+    fn sample(&mut self, frame: &RgbaImage, points: &[ColorPoint]) -> R<bool> {
+        let current = colors_match(frame, points)?;
+        let ready = self.previous && current;
+        self.previous = current;
+        Ok(ready)
+    }
+}
+
+impl App {
+    pub(super) fn verify_visual(&self, args: &Args) -> R<()> {
+        let id = args.hwnd()?;
+        let timeout = args.limit("verify-ms", 1500, 5000)?;
+        let points = args.get("verify-color").map(color_points).transpose()?.unwrap_or_default();
+        let target = args.get("verify-page");
+        let old = read(&self.path(id))?;
+        let deadline = Instant::now() + Duration::from_millis(timeout);
+        let mut check = ColorCheck::default();
+        while Instant::now() < deadline {
+            self.require()?;
+            let win = desktop::info(id)?;
+            if desktop::fg() != id || ["pid", "class_name", "rect"].iter()
+                .any(|k| win[k] != old["window"][k]) {
+                return err("stale_observation");
+            }
+            let (_, _, frame) = desktop::capture(&win)?;
+            self.require()?;
+            if desktop::fg() != id || desktop::info(id)?["rect"] != win["rect"] {
+                return err("stale_observation");
+            }
+            let matched = match target {
+                Some(page) => match page.split_once(':') {
+                    Some((spec, id)) => memory::button(&win, &frame, spec).is_ok_and(|v| v.1 == id),
+                    None => memory::visual(&win, &frame).is_some_and(|v| v.1 == page),
+                },
+                None => true,
+            };
+            if !matched {
+                check.previous = false;
+            } else if check.sample(&frame, &points)? && Instant::now() <= deadline {
+                return Ok(());
+            }
+            drop(frame);
+            ms(40);
+        }
+        err(if target.is_some() { "page_timeout" } else { "color_timeout" })
+    }
+}
+
+#[test]
+fn browser_read_requires_stable_document_and_text() {
+    let key = vec![1, 2];
+    let mut body = vec!["forecast".to_owned(), "2027 local conditions".to_owned(), "sunny".to_owned()];
+    let old = Some((key.clone(), body.clone()));
+    assert!(App::page_ready(&old, &key, &body));
+    assert!(!App::page_ready(&None, &key, &body));
+    assert!(!App::page_ready(&old, &[3], &body));
+    body[2] = "rain".to_owned();
+    assert!(!App::page_ready(&old, &key, &body));
+    let loading = vec!["loading".to_owned()];
+    assert!(!App::page_ready(&Some((key.clone(), loading.clone())), &key, &loading));
+}
+
+#[test]
+fn transient_match_does_not_release_batch() {
+    let points = color_points("0,0,ff0000").unwrap();
+    let mut check = ColorCheck::default();
+    let frames = [255, 0, 255, 255].map(|r| {
+        let frame = RgbaImage::from_pixel(1, 1, image::Rgba([r, 0, 0, 255]));
+        check.sample(&frame, &points).unwrap()
+    });
+    assert_eq!(frames, [false, false, false, true]);
+}
+
+#[test]
+fn color_checks_require_all_points_in_bounds() {
+    let p = color_points("0,0,ff0010;1,0,000000").unwrap();
+    let mut frame = RgbaImage::new(2, 1);
+    assert!(!colors_match(&frame, &p).unwrap());
+    frame.put_pixel(0, 0, image::Rgba([255, 0, 0, 255]));
+    assert!(colors_match(&frame, &p).unwrap());
+    frame.put_pixel(1, 0, image::Rgba([0, 17, 0, 255]));
+    assert!(!colors_match(&frame, &p).unwrap());
+    assert!(colors_match(&RgbaImage::new(1, 1), &p).is_err());
+    for bad in ["", "0,0,gggggg", "0,0,ffffff;0,0,ffffff", "-1,2,ffffff"] {
+        assert!(color_points(bad).is_err());
+    }
+}
+
+fn preview_stable(a: &RgbaImage, b: &RgbaImage) -> bool {
+    let changed = a.pixels().zip(b.pixels()).filter(|(x, y)| {
+        (0..3).any(|i| x[i].abs_diff(y[i]) > 18)
+    }).count();
+    changed * 100 <= a.as_raw().len() / 4
+}
+
+#[test]
+fn preview_ignores_small_animation_but_rejects_transition() {
+    let a = RgbaImage::new(48, 30);
+    let mut b = a.clone();
+    b.put_pixel(1, 2, image::Rgba([255;4]));
+    assert!(preview_stable(&a, &b));
+    for x in 0..48 { b.put_pixel(x, 1, image::Rgba([255;4])); }
+    assert!(!preview_stable(&a, &b));
+}
 use std::hash::{DefaultHasher, Hash, Hasher};
 use windows::{Graphics::Imaging::*, Media::Ocr::OcrEngine, Storage::Streams::DataWriter};
 pub type Label = (String, [i32; 4]);
@@ -17,6 +157,9 @@ fn winrt(img: &RgbaImage) -> R<Vec<Label>> {
         e.replace(Some(o.clone()));
         Ok(o)
     })?;
+    recognize_with(img, &engine)
+}
+fn recognize_with(img: &RgbaImage, engine: &OcrEngine) -> R<Vec<Label>> {
     let limit = OcrEngine::MaxImageDimension()?.min(2600);
     let mut source = img;
     let reduced;
@@ -619,6 +762,171 @@ fn review_button_crops(img: &RgbaImage, jobs: &[(usize, [i32; 4])], buttons: &mu
     }
 }
 
+fn keep_full_label(original: &str, crop: &str, english: bool) -> bool {
+    if original.chars().all(char::is_alphanumeric)
+        && crop
+            .chars()
+            .any(|c| !c.is_alphanumeric() && !c.is_whitespace())
+    {
+        return true;
+    }
+    english
+        && (!crop.chars().all(|c| c.is_ascii_alphabetic() || c == ' ')
+            || (!original.is_ascii() && !original.chars().any(|c| c.is_ascii_alphabetic()))
+            || (original.chars().all(|c| c.is_ascii_alphabetic())
+                && !crop.eq_ignore_ascii_case(original)))
+}
+
+#[test]
+fn grid_crop_does_not_degrade_clean_labels() {
+    assert!(keep_full_label("江西竹", "、工西竹", false));
+    assert!(keep_full_label("Close", "210se", true));
+    assert!(keep_full_label("保存", "Save", true));
+    assert!(!keep_full_label("So戊", "Sort", true));
+    assert!(!keep_full_label("pause", "Pause", true));
+}
+
+fn dark_grid_labels(img: &RgbaImage, shapes: &[[i32; 4]], rows: &mut Vec<Label>) {
+    let mut boxes = Vec::new();
+    for &[x, y, r, b] in shapes {
+        let (w, h) = (r - x, b - y);
+        if !(60..=440).contains(&w) || !(28..=116).contains(&h) || w < 2 * h {
+            continue;
+        }
+        let pixel = |i: i32, j: i32| img.get_pixel(i as u32, j as u32);
+        let bg = pixel(x + w / 10, y + h / 4);
+        if bg[0].max(bg[1]).max(bg[2]) > 132 {
+            continue;
+        }
+        let mut bounds = [r, b, x, y];
+        let mut ink = 0;
+        let mut flat = 0;
+        for j in y + 4..b - 5 {
+            for i in x + 4..r - 4 {
+                let c = pixel(i, j);
+                if (0..3).all(|k| c[k].abs_diff(bg[k]) < 16) {
+                    flat += 1;
+                }
+                if c[0].min(c[1]).min(c[2]) >= 150 {
+                    ink += 1;
+                    bounds = [
+                        bounds[0].min(i),
+                        bounds[1].min(j),
+                        bounds[2].max(i + 1),
+                        bounds[3].max(j + 1),
+                    ];
+                }
+            }
+        }
+        let [l, t, r2, b2] = bounds;
+        if flat * 10 >= (w - 8) * (h - 9) * 7
+            && ink >= 25
+            && b2 - t >= 8
+            && b2 - t < h * 2 / 3
+            && (l + r2 - x - r).abs() < w / 5
+            && (t + b2 - y - b).abs() < h / 4
+        {
+            boxes.push(([x, y, r, b], bounds));
+        }
+        if boxes.len() == 48 {
+            break;
+        }
+    }
+    let all = boxes.clone();
+    boxes.retain(|([x, y, r, b], _)| {
+        all.iter()
+            .filter(|([l, t, u, v], _)| {
+                ((r - x) - (u - l)).abs() <= 5 && ((b - y) - (v - t)).abs() <= 5
+            })
+            .count()
+            >= 3
+    });
+    if boxes.is_empty() {
+        return;
+    }
+    let english = boxes
+        .iter()
+        .filter(|([x, y, r, b], _)| {
+            rows.iter().any(|(s, rect)| {
+                rect[0] >= *x
+                    && rect[1] >= *y
+                    && rect[2] <= *r
+                    && rect[3] <= *b
+                    && s.chars().filter(char::is_ascii_alphabetic).count() >= 2
+            })
+        })
+        .count()
+        * 2
+        > boxes.len();
+    let width = boxes
+        .iter()
+        .map(|(_, [l, t, r, b])| ((r - l + 4) * 38 / (b - t + 4) + 50) as u32)
+        .max()
+        .unwrap_or(900)
+        .min(900);
+    const STRIDE: u32 = 72;
+    let mut sheet =
+        RgbaImage::from_pixel(width, boxes.len() as u32 * STRIDE, image::Rgba([255; 4]));
+    for (k, (_, [l, t, r, b])) in boxes.iter().copied().enumerate() {
+        let mut crop = image::imageops::crop_imm(
+            img,
+            (l - 2) as u32,
+            (t - 2) as u32,
+            (r - l + 4) as u32,
+            (b - t + 4) as u32,
+        )
+        .to_image();
+        for p in crop.pixels_mut() {
+            let v = 255 - p[0].min(p[1]).min(p[2]);
+            *p = image::Rgba([v, v, v, 255]);
+        }
+        let scale = (38.0 / crop.height() as f32).min((width - 40) as f32 / crop.width() as f32);
+        let part = image::imageops::resize(
+            &crop,
+            (crop.width() as f32 * scale) as u32,
+            (crop.height() as f32 * scale) as u32,
+            image::imageops::FilterType::Triangle,
+        );
+        image::imageops::replace(&mut sheet, &part, 20, STRIDE as i64 * k as i64 + 18);
+    }
+    let engine = if english {
+        windows::Globalization::Language::CreateLanguage(&"en-US".into())
+            .and_then(|lang| OcrEngine::TryCreateFromLanguage(&lang))
+            .ok()
+    } else {
+        None
+    };
+    let Ok(labels) = engine
+        .as_ref()
+        .map_or_else(|| winrt(&sheet), |e| recognize_with(&sheet, e))
+    else {
+        return;
+    };
+    for (i, ([x, y, r, b], bounds)) in boxes.into_iter().enumerate() {
+        let mut found = labels.iter().filter(|(_, rect)| {
+            rect[1] / STRIDE as i32 == i as i32 && rect[3] / STRIDE as i32 == i as i32
+        });
+        let Some((word, _)) = found.next() else {
+            continue;
+        };
+        if found.next().is_some() || !word.chars().any(char::is_alphanumeric) {
+            continue;
+        }
+        let inside = |rect: [i32; 4]| rect[0] >= x && rect[1] >= y && rect[2] <= r && rect[3] <= b;
+        if rows
+            .iter()
+            .any(|(s, a)| inside(*a) && keep_full_label(s, word, engine.is_some()))
+        {
+            continue;
+        }
+        if rows.iter().filter(|(_, a)| inside(*a)).count() > 1 {
+            continue;
+        }
+        rows.retain(|(_, a)| !inside(*a));
+        rows.push((word.clone(), bounds));
+    }
+}
+
 fn analyze(app: &App, img: &RgbaImage, compare: bool, local: Option<usize>) -> V {
     let mut partial = false;
     let mut strip_used = false;
@@ -661,6 +969,9 @@ fn analyze(app: &App, img: &RgbaImage, compare: bool, local: Option<usize>) -> V
     let mut cpu = cpu.unwrap_or_default();
     if !partial && !strip_used {
         recover_small_text(img, &mut cpu);
+    }
+    if !partial && !strip_used {
+        dark_grid_labels(img, &panels, &mut cpu);
     }
     let (mut rows, mut evidence) = combine(cpu, gpu.unwrap_or_default());
     let (mut buttons, mut text, mut dialogs) = (vec![], vec![], vec![]);
@@ -1455,6 +1766,9 @@ impl App {
     }
 
     pub fn scan(&self, id: usize, a: &Args) -> R<(V, Option<RgbaImage>)> {
+        self.scan_frame(id, a, false)
+    }
+    fn scan_frame(&self, id: usize, a: &Args, preview: bool) -> R<(V, Option<RgbaImage>)> {
         self.require()?;
         let win = desktop::info(id)?;
         let mut s = json!({"window":win,"observation_id":now().to_string()});
@@ -1472,6 +1786,13 @@ impl App {
             img.as_raw().hash(&mut hash);
             img.dimensions().hash(&mut hash);
             let digest = hash.finish();
+            s["screenshot"] =
+                json!({"width":img.width(),"height":img.height(),"origin_x":x,"origin_y":y});
+            s["digest"] = json!(digest);
+            if preview {
+                self.require()?;
+                return Ok((s, Some(img)));
+            }
             let prev = read(&self.cached(id)).unwrap_or_default();
             let ocr = !a.has("no-text") && !a.has("no-vision");
             let gpu_on = self.cfg["gpu_ocr"] == "on";
@@ -1489,9 +1810,6 @@ impl App {
                     (!compare && a.has("local-ocr")).then_some(id),
                 ))
             };
-            s["screenshot"] =
-                json!({"width":img.width(),"height":img.height(),"origin_x":x,"origin_y":y});
-            s["digest"] = json!(digest);
             if let Some(mut vision) = vision {
                 if vision["partial"] != true && !reusable {
                     let cache = json!({"digest":digest,"png_digest":prev["png_digest"],
@@ -1559,6 +1877,113 @@ impl App {
         }
         identity
     }
+    pub(super) fn action_preview(&self, id: usize, width: u32, delay: u64) -> R<V> {
+        let old = read(&self.path(id))?;
+        let mut remaining = delay;
+        while remaining > 0 {
+            self.require()?;
+            if desktop::fg() != id {
+                return err("activation_failed");
+            }
+            let slice = remaining.min(15);
+            ms(slice);
+            remaining -= slice;
+        }
+        let opts = Args::default();
+        let start = Instant::now();
+        let mut last = None;
+        let (state, image, stable) = loop {
+            for _ in 0..2 {
+                self.require()?;
+                ms(15);
+            }
+            let (s, frame) = self.scan_frame(id, &opts, true)?;
+            if ["pid", "rect", "class_name"].iter().any(|k| s["window"][k] != old["window"][k]) {
+                return err("stale_observation");
+            }
+            let img = frame.ok_or("no_screenshot")?;
+            let sample = image::imageops::resize(&img, 48, 30, image::imageops::FilterType::Nearest);
+            let stable = last.as_ref().is_some_and(|prev| preview_stable(prev, &sample));
+            let elapsed = start.elapsed().as_millis();
+            if (stable && (s["digest"] != old["digest"] || elapsed >= 180)) || elapsed >= 550 {
+                break (s, img, stable);
+            }
+            last = Some(sample);
+        };
+        let w = width.min(image.width());
+        let h = ((image.height() as f64 * w as f64 / image.width() as f64).round() as u32).max(1);
+        let thumb = image::imageops::thumbnail(&image, w, h);
+        let path = self.dir.join(format!("preview-{id}.png"));
+        self.require()?;
+        self.store_capture(&thumb, &path)?;
+        self.require()?;
+        write(&self.path(id), &Self::observation_identity(&state))?;
+        let mut result = json!({"ok":true,"path":path,"window":id,"width":w,"height":h,
+            "source_width":image.width(),"source_height":image.height(),
+            "observation_id":state["observation_id"],"stable":stable,
+            "changed":state["digest"]!=old["digest"]});
+        if stable && self.cfg["page_memory"] == true {
+            if let Some(candidate) = memory::visual(&state["window"], &image) {
+                result["page"] = memory::observe(self, id, &state["window"]["pid"], candidate)
+                    .unwrap_or_else(|_| json!({"unavailable":true}));
+                result["page"]["kind"] = json!("visual");
+            }
+        }
+        Ok(result)
+    }
+    fn page_ready(previous: &Option<(Vec<i32>, Vec<String>)>, key: &[i32], lines: &[String]) -> bool {
+        previous.as_ref().is_some_and(|(last, text)| last == key && text == lines)
+            && lines.len() >= 3
+            && lines.iter().map(|s| s.chars().count()).sum::<usize>() >= 32
+    }
+    fn browser_read(&self, id: usize, a: &Args) -> R<Option<V>> {
+        if !a.has("fast") || !a.has("llm") || self.cfg["uia_enabled"] != true
+            || ["find", "probe", "compare", "page-region", "delta", "base-id",
+                "include-image", "save-screenshot", "local-ocr"].iter().any(|k| a.get(k).is_some())
+        {
+            return Ok(None);
+        }
+        let win = desktop::info(id)?;
+        let exe = win["exe"].as_str().unwrap_or("").rsplit(['/', '\\']).next().unwrap_or("");
+        if !matches!(exe.to_ascii_lowercase().as_str(), "msedge.exe" | "chrome.exe" | "brave.exe" | "firefox.exe") {
+            return Ok(None);
+        }
+        let start = Instant::now();
+        let mut previous = None;
+        loop {
+            self.require()?;
+            if desktop::fg() != id {
+                return err("activation_failed");
+            }
+            let data = access::document_text(id);
+            self.require()?;
+            let after = desktop::info(id)?;
+            if desktop::fg() != id || ["pid", "rect", "title", "class_name"].iter().any(|k| win[k] != after[k]) {
+                return err("stale_observation");
+            }
+            if let Ok((key, lines, truncated)) = data {
+                if Self::page_ready(&previous, &key, &lines) {
+                    let [x,y,w,h] = desktop::capture_rect(&win)?;
+                    let state = json!({"window":win,"observation_id":now().to_string(),
+                        "screenshot":{"width":w,"height":h,"origin_x":x,"origin_y":y},
+                        "source":"uia_document","next":"text","text":lines,
+                        "truncated":truncated,"read_ms":start.elapsed().as_millis()});
+                    write(&self.path(id), &Self::observation_identity(&state))?;
+                    return Ok(Some(json!({"state":state})));
+                }
+                previous = Some((key, lines));
+            } else {
+                previous = None;
+            }
+            if start.elapsed() >= Duration::from_millis(950) {
+                return Ok(None);
+            }
+            for _ in 0..5 {
+                self.require()?;
+                ms(15);
+            }
+        }
+    }
     pub fn observe(&self, a: &Args) -> R<V> {
         let id = if a.get("window").is_some() {
             a.hwnd()?
@@ -1576,10 +2001,27 @@ impl App {
         } else {
             None
         };
+        if let Some(report) = self.browser_read(id,a)? {
+            return Ok(report);
+        }
         let (mut state, image) = self.scan(id, a)?;
-        let page = if self.cfg["page_memory"] == true && !a.has("probe") && a.get("find").is_none()
+        let page = if let Some(spec) = a.get("page-region") {
+            if self.cfg["page_memory"] != true {
+                return err("page_memory_disabled");
+            }
+            if a.has("probe") || a.get("find").is_some() {
+                return err("invalid_argument");
+            }
+            Some(memory::button(&state["window"], image.as_ref().ok_or("no_screenshot")?, spec)?)
+        } else if self.cfg["page_memory"] == true && !a.has("probe") && a.get("find").is_none()
         {
-            memory::summary(&state)
+            memory::summary(&state).or_else(|| {
+                if a.has("no-text") {
+                    memory::visual(&state["window"], image.as_ref()?)
+                } else {
+                    None
+                }
+            })
         } else {
             None
         };
@@ -1635,8 +2077,18 @@ impl App {
         if !a.has("probe") {
             write(&self.path(id), &identity)?;
             if let Some(candidate) = page {
+                let visual = candidate.2 == "visual1";
                 s["page"] = memory::observe(self, id, &identity["window"]["pid"], candidate)
                     .unwrap_or_else(|_| json!({"unavailable":true}));
+                if visual {
+                    s["page"]["kind"] = json!("visual");
+                } else if let Some(spec) = a.get("page-region") {
+                    if let Some(id) = s["page"]["id"].as_str() {
+                        let token = format!("{spec}:{id}");
+                        s["page"]["kind"] = json!("button");
+                        s["page"]["verify"] = json!(token);
+                    }
+                }
             }
         }
         if a.has("delta") {

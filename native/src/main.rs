@@ -60,6 +60,21 @@ fn wide(s: &str) -> Vec<u16> {
 fn string(s: &[u16]) -> String {
     String::from_utf16_lossy(s.split(|c| *c == 0).next().unwrap())
 }
+#[test]
+fn preview_cli_options() {
+    let parse = |line: &str| {
+        let args = Args::parse(&line.split_whitespace().map(String::from).collect::<Vec<_>>())?;
+        App::preview_options(&args)
+    };
+    assert_eq!(parse("click").unwrap(), None);
+    for cmd in ["click", "type", "hold", "scroll"] {
+        assert_eq!(parse(&format!("{cmd} --preview 640 --preview-delay-ms 350")).unwrap(), Some((640, 350)));
+    }
+    assert!(parse("click --preview 319").is_err());
+    assert!(parse("click --preview-delay-ms 3001").is_err());
+    assert!(parse("key --preview 800").is_err());
+}
+
 fn ms(n: u64) {
     sleep(Duration::from_millis(n))
 }
@@ -377,7 +392,7 @@ impl App {
             for step in &steps {self.check_permission(step)?;}
             if steps
                 .iter()
-                .any(|s| s.get("verify-text").is_some() || s.get("verify-ms").is_some())
+                .any(|s| s.get("verify-text").is_some() || s.get("verify-ms").is_some() || s.get("verify-color").is_some() || s.get("verify-page").is_some())
             {
                 return err("split_lab_batch");
             }
@@ -386,7 +401,27 @@ impl App {
         for s in &mut steps {
             self.check_permission(s)?;
             self.action_gap(s)?;
-            if let Some(label) = s.get("verify-text") {
+            if s.get("verify-color").is_some() || s.get("verify-page").is_some() {
+                if s.get("verify-text").is_some() || s.has("dry-run")
+                    || !matches!(s.cmd.as_str(), "click" | "scroll" | "hold" | "type" | "key") {
+                    return err("invalid_condition");
+                }
+                let win = desktop::info(s.hwnd()?)?;
+                if let Some(page) = s.get("verify-page") {
+                    if self.cfg["page_memory"] != true {
+                        return err("page_memory_disabled");
+                    }
+                    memory::known_visual(&self.home, &win, page)?;
+                }
+                let points = s.get("verify-color").map(vision::color_points).transpose()?.unwrap_or_default();
+                let [_, _, w, h] = desktop::capture_rect(&win)?;
+                if points.iter().any(|&(x, y, _)| x >= w.max(0) as u32 || y >= h.max(0) as u32) {
+                    return err("invalid_condition");
+                }
+                if s.limit("verify-ms", 1500, 5000)? < 100 {
+                    return err("invalid_condition");
+                }
+            } else if let Some(label) = s.get("verify-text") {
                 if label.trim().is_empty() || s.cmd == "key-up" || s.has("dry-run") {
                     return err("invalid_condition");
                 }
@@ -469,7 +504,18 @@ impl App {
                 } else {
                     None
                 };
-                let result = self.execute(s)?;
+                let mut action = s.clone();
+                action.v.remove("verify-color");
+                action.v.remove("verify-page");
+                let result = self.execute(&action)?;
+                if s.get("verify-color").is_some() || s.get("verify-page").is_some() {
+                    verifying = true;
+                    if result["ok"] == false || !result["pointer"].is_null() {
+                        return err("action_unconfirmed");
+                    }
+                    self.verify_visual(s)?;
+                    verified.push(i + 1);
+                }
                 if let Some((code, exists)) = k {
                     if s.cmd == "key-up" {
                         held.retain(|(v, _)| *v != code);
@@ -527,8 +573,47 @@ impl App {
         }
         Ok(json!({"batch":batch}))
     }
+    fn preview_options(a: &Args) -> R<Option<(u32, u64)>> {
+        if a.get("preview").is_none() && a.get("preview-delay-ms").is_none() {
+            return Ok(None);
+        }
+        if !matches!(a.cmd.as_str(), "click" | "type" | "hold" | "scroll")
+            || a.has("prepare-pointer") || a.has("dry-run")
+        {
+            return err("invalid_preview");
+        }
+        let width = a.limit("preview", 800, 1920)? as u32;
+        if width < 320 {
+            return err("invalid_preview");
+        }
+        Ok(Some((width, a.limit("preview-delay-ms", 0, 3000)?)))
+    }
     fn execute(&self, a: &Args) -> R<V> {
         self.require()?;
+        if a.get("verify-color").is_some() || a.get("verify-page").is_some() {
+            return err("batch_required");
+        }
+        if let Some((width, delay)) = Self::preview_options(a)? {
+            let window = a.hwnd()?;
+            let mut step = a.clone();
+            step.v.remove("preview");
+            step.v.remove("preview-delay-ms");
+            step.v.insert("no-refresh".into(), "true".into());
+            let action = Instant::now();
+            let mut result = self.execute_inner(&step)?;
+            result["action_ms"] = json!(action.elapsed().as_millis());
+            if result["ok"] != false && result["pointer"].is_null() {
+                let start = Instant::now();
+                result["preview"] = diagnostics::reply("preview", || self.action_preview(window, width, delay))
+                    .unwrap_or_else(|e| error(&*e));
+                self.require()?;
+                result["preview_ms"] = json!(start.elapsed().as_millis());
+            }
+            return Ok(result);
+        }
+        self.execute_inner(a)
+    }
+    fn execute_inner(&self, a: &Args) -> R<V> {
         if !matches!(a.cmd.as_str(), "snapshot"|"state") && !a.has("prepare-pointer") {
             if let Some(executor) = engine::get(self) {
                 if let Some(value) = diagnostics::trace("lab_execute", || engine::dispatch(self,a,executor))? {

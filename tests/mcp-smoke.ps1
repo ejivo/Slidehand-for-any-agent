@@ -140,9 +140,8 @@ try {
     if ($reply.id -ne 'abort-test' -or $value.error.code -ne 'request_cancelled') {throw "Request cancel failed $($reply | ConvertTo-Json -Compress -Depth 6)"}
     "Request cancellation in $($timer.ElapsedMilliseconds) ms"
     if (!(Invoke-AcuTool $a acu_session @{action='status'}).session.active) {throw 'Cancellation destroyed session'}
-    $compiler=Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $fixture=Join-Path $dir 'fixture.exe'
-    & $compiler /nologo /target:winexe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/out:$fixture" "$PSScriptRoot\NativeInputFixture.cs"
+    & "$PSScriptRoot/build-legacy-fixture.ps1" -Fixture $fixture
     if($LASTEXITCODE){throw 'Fixture build failed'}
     foreach($n in 0,1) {
         $log=Join-Path $dir "test-$n.log"

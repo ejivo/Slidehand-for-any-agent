@@ -8,7 +8,7 @@ fn fingerprint(data: &str) -> String {
     format!("{:x}", Sha256::digest(data.as_bytes()))[..32].to_owned()
 }
 
-// Only structural identities survive a session. Never persist values, titles,
+// Only fingerprints survive a session. Never persist values, titles,
 // screenshot paths, coordinates or raw OCR text.
 pub(super) fn summary(state: &V) -> Option<(String, String, String)> {
     let exe = state["window"]["exe"].as_str()?.to_lowercase();
@@ -60,6 +60,81 @@ pub(super) fn summary(state: &V) -> Option<(String, String, String)> {
         state["window"]["class_name"]
     ));
     Some((app, page, shape))
+}
+
+fn app_key(win: &V) -> Option<String> {
+    Some(fingerprint(&win["exe"].as_str().filter(|s| !s.is_empty())?.to_lowercase()))
+}
+
+pub(super) fn visual(win: &V, frame: &image::RgbaImage) -> Option<(String, String, String)> {
+    let key = app_key(win)?;
+    let (w, h) = frame.dimensions();
+    if w < 64 || h < 40 {
+        return None;
+    }
+    let mut samples = Vec::with_capacity(640);
+    for y in 0..20 {
+        for x in 0..32 {
+            let p = frame.get_pixel((2*x+1)*w/64, (2*y+1)*h/40);
+            samples.push((p[0] & 224) | ((p[1] >> 3) & 28) | (p[2] >> 6));
+        }
+    }
+    if samples.iter().all(|v| *v == samples[0]) {
+        return None;
+    }
+    let page = fingerprint(&format!("visual1:{key}:{}:{w}:{h}:{:x}", win["class_name"], Sha256::digest(samples)));
+    Some((key, page, "visual1".into()))
+}
+
+pub(super) fn region(spec: &str, w: u32, h: u32) -> R<[u32; 4]> {
+    let fields: Vec<_> = spec.split(',').take(5).map(str::parse::<u32>)
+        .collect::<Result<_, _>>().map_err(|_| "invalid_region")?;
+    let [x, y, rw, rh]: [u32; 4] = fields.try_into().map_err(|_| "invalid_region")?;
+    if rw < 12 || rh < 8 || rw > w || rh > h || x > w - rw || y > h - rh {
+        return err("invalid_region");
+    }
+    Ok([x, y, rw, rh])
+}
+
+pub(super) fn button(win: &V, frame: &image::RgbaImage, spec: &str) -> R<(String, String, String)> {
+    let (w, h) = frame.dimensions();
+    let [x, y, rw, rh] = region(spec, w, h)?;
+    let key = app_key(win).ok_or("unknown_page")?;
+    let mut hash = Sha256::new();
+    hash.update(format!("button1:{key}:{}:{w}:{h}:{spec}:", win["class_name"]));
+    let mut distinct = false;
+    let first = frame.get_pixel(x,y);
+    for row in y..y+rh {
+        for col in x..x+rw {
+            let p = frame.get_pixel(col,row);
+            distinct |= (0..3).any(|i| p[i].abs_diff(first[i]) > 24);
+            hash.update([p[0] >> 4, p[1] >> 4, p[2] >> 4]);
+        }
+    }
+    if !distinct {
+        return err("blank_region");
+    }
+    Ok((key, format!("{:x}", hash.finalize())[..32].to_owned(), "button1".into()))
+}
+
+pub(super) fn known_visual(home: &Path, win: &V, page: &str) -> R<()> {
+    let (page, kind) = if let Some((spec, id)) = page.split_once(':') {
+        let [_, _, w, h] = desktop::capture_rect(win)?;
+        region(spec, w.max(0) as u32, h.max(0) as u32)?;
+        (id, "button1")
+    } else {
+        (page, "visual1")
+    };
+    let key = app_key(win).ok_or("unknown_page")?;
+    let path = home.join("page-memory").join(format!("{key}.sqlite3"));
+    let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|_| "unknown_page")?;
+    db.busy_timeout(Duration::from_millis(15))?;
+    if !db.query_row("SELECT EXISTS(SELECT 1 FROM pages WHERE id=?1 AND shape=?2)",
+        [page, kind], |r| r.get::<_, bool>(0))? {
+        return err("unknown_page");
+    }
+    Ok(())
 }
 
 fn remember(path: &Path, page: &str, shape: &str, previous: Option<&str>, budget: u64) -> R<V> {
@@ -164,6 +239,51 @@ pub fn observe(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn button_ignores_only_outside_changes() -> R<()> {
+        let win = json!({"exe":"demo.exe","class_name":"Canvas"});
+        let mut frame = image::RgbaImage::new(80, 60);
+        let spec = "10,10,24,16";
+        assert!(button(&win, &frame, spec).is_err());
+        frame.put_pixel(20, 18, image::Rgba([255; 4]));
+        let original = button(&win, &frame, spec)?;
+        frame.put_pixel(34, 18, image::Rgba([255; 4]));
+        assert_eq!(original, button(&win, &frame, spec)?);
+        frame.put_pixel(21, 18, image::Rgba([255; 4]));
+        assert_ne!(original, button(&win, &frame, spec)?);
+        for bad in ["77,1,24,16", "1,1,0,16", "4294967295,0,12,8", "0,0,12,8,1"] {
+            assert!(button(&win, &frame, bad).is_err());
+        }
+        Ok(())
+    }
+    #[test]
+    fn visual_identity_is_scoped_and_reusable() -> R<()> {
+        let win = json!({"exe":"test.exe","class_name":"Canvas"});
+        let mut frame = image::RgbaImage::new(64, 40);
+        assert!(visual(&win, &frame).is_none());
+        frame.put_pixel(1, 1, image::Rgba([255; 4]));
+        let (app, page, shape) = visual(&win, &frame).unwrap();
+        assert_eq!(shape, "visual1");
+        assert_eq!(visual(&win, &frame).unwrap().1, page);
+        let other = json!({"exe":"other.exe","class_name":"Canvas"});
+        assert_ne!(visual(&other, &frame).unwrap().1, page);
+        frame.put_pixel(3, 1, image::Rgba([255; 4]));
+        assert_ne!(visual(&win, &frame).unwrap().1, page);
+        let home = env::temp_dir().join(format!("slidehand-visual-{}", now()));
+        let root = home.join("page-memory");
+        fs::create_dir_all(&root)?;
+        let db = root.join(format!("{app}.sqlite3"));
+        remember(&db, "controls", "[]", None, LIMIT)?;
+        remember(&db, &page, &shape, Some("controls"), LIMIT)?;
+        known_visual(&home, &win, &page)?;
+        assert!(known_visual(&home, &win, "controls").is_err());
+        assert!(known_visual(&home, &other, &page).is_err());
+        fs::remove_file(db)?;
+        fs::remove_dir(root)?;
+        fs::remove_dir(home)?;
+        Ok(())
+    }
+
     #[test]
     fn persistent_map_and_quota() -> R<()> {
         let path = env::current_exe()?.with_extension(format!("{}.sqlite3", now()));
