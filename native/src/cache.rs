@@ -23,7 +23,27 @@ fn managed(p: &Path) -> bool {
                         }))
             })
 }
+// Never carry a reservation across rust.lock acquisitions. Count rewrites
+// conservatively until a full scan is needed near the limit.
+thread_local! { static FREE: std::cell::Cell<Option<u64>> = const {std::cell::Cell::new(None)}; }
+pub fn reset() {
+    FREE.set(None);
+}
 pub fn trim(dir: &Path, target: &Path, bytes: u64) -> R<()> {
+    if let Some(left) = FREE.take().and_then(|n| n.checked_sub(bytes)) {
+        FREE.set(Some(left));
+        return Ok(());
+    }
+    let previous = target.metadata().map(|m| m.len()).unwrap_or(0);
+    let used = scan(dir, target, bytes)?;
+    FREE.set(Some(
+        LIMIT
+            .saturating_sub(used)
+            .saturating_sub(previous.saturating_sub(bytes)),
+    ));
+    Ok(())
+}
+fn scan(dir: &Path, target: &Path, bytes: u64) -> R<u64> {
     if bytes > LIMIT {
         return err("snapshot_limit");
     }
@@ -50,7 +70,7 @@ pub fn trim(dir: &Path, target: &Path, bytes: u64) -> R<()> {
         }
     }
     if total <= LIMIT {
-        return Ok(());
+        return Ok(total);
     }
     retained.sort();
     for (_, path, n) in retained {
@@ -66,11 +86,21 @@ pub fn trim(dir: &Path, target: &Path, bytes: u64) -> R<()> {
     if total > LIMIT {
         return err("cache_busy");
     }
-    Ok(())
+    Ok(total)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reservations_are_scoped_to_one_lock() {
+        reset();
+        FREE.set(Some(100));
+        let dir = Path::new("unused-test-dir");
+        trim(dir, &dir.join("window-1.png"), 40).unwrap();
+        assert_eq!(FREE.get(), Some(60));
+        reset();
+        assert_eq!(FREE.get(), None);
+    }
     #[test]
     fn managed_names() {
         for name in [

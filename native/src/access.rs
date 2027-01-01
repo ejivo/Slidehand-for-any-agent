@@ -250,6 +250,16 @@ fn resolve(id: usize, a: &Args, obs: &V) -> R<Element> {
     }
     Ok(e)
 }
+pub fn clicked_editor(id: usize, p: (i32, i32)) -> R<V> {
+    let (api, _) = root(id)?;
+    let hit =
+        unsafe { api.ElementFromPoint(windows::Win32::Foundation::POINT { x: p.0, y: p.1 })? };
+    let editor = focused_editor(id)?;
+    if editor["runtime_id"] != json!(identity(&hit)?) {
+        return err("focus_changed");
+    }
+    Ok(editor)
+}
 pub fn focused_editor(id: usize) -> R<V> {
     let (api, _) = root(id)?;
     unsafe {

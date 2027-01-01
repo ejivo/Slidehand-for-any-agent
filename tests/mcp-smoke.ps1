@@ -1,4 +1,4 @@
-param([switch]$Managed,[switch]$Escape,[switch]$Disconnect,[switch]$Terminate,[string]$Candidate)
+param([switch]$Managed,[switch]$Escape,[switch]$Disconnect,[switch]$Terminate,[switch]$NoInput,[string]$Candidate)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $version=(Get-Content -LiteralPath "$root/plugin.json" -Raw | ConvertFrom-Json).version
@@ -128,6 +128,18 @@ try {
         'Esc pause and explicit recovery verified.'
         return
     }
+    $step=@('key','--window','0','--key','right','--action-gap-ms','5000')
+    $req=@{jsonrpc='2.0';id='abort-test';method='tools/call';params=@{name='acu_batch';arguments=@{steps=(,$step)}}}
+    [IO.File]::WriteAllText("$session/last-action",[string][Diagnostics.Stopwatch]::GetTimestamp())
+    $a.StandardInput.WriteLine((ConvertTo-Json -InputObject $req -Depth 10 -Compress))
+    Start-Sleep -Milliseconds 180
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    $a.StandardInput.WriteLine('{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"abort-test"}}')
+    $reply=Read-AcuEvent $a
+    $value=$reply.result.content[0].text | ConvertFrom-Json
+    if ($reply.id -ne 'abort-test' -or $value.error.code -ne 'request_cancelled') {throw "Request cancel failed $($reply | ConvertTo-Json -Compress -Depth 6)"}
+    "Request cancellation in $($timer.ElapsedMilliseconds) ms"
+    if (!(Invoke-AcuTool $a acu_session @{action='status'}).session.active) {throw 'Cancellation destroyed session'}
     $compiler=Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $fixture=Join-Path $dir 'fixture.exe'
     & $compiler /nologo /target:winexe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/out:$fixture" "$PSScriptRoot\NativeInputFixture.cs"
@@ -136,17 +148,68 @@ try {
         $log=Join-Path $dir "test-$n.log"
         $launched=& $exe launch --path $fixture "--arg=$log" | ConvertFrom-Json
         $fixtures+=Get-Process -Id $launched.launched.pid
-        for($i=0;$i -lt 50 -and !(Test-Path -LiteralPath $log);$i++){Start-Sleep -Milliseconds 40}
-        Start-Sleep -Milliseconds 200
+        for($i=0;$i -lt 150;$i++){
+            if ($fixtures[-1].HasExited) {throw "Fixture exited $($fixtures[-1].ExitCode)"}
+            if ((Test-Path -LiteralPath $log) -and (Select-String -LiteralPath $log -Quiet -Pattern '^ready$')) {break}
+            Start-Sleep -Milliseconds 40
+        }
+        if ($i -eq 150) {throw "Fixture not ready $($fixtures[-1].Id)"}
     }
     foreach($proc in $fixtures){
         $win=@((Invoke-AcuTool $a acu_windows @{}).windows | Where-Object {$_.pid -eq $proc.Id -and $_.title -eq 'ACU Input Test'})
         if($win.Count -ne 1){throw 'Fixture not found'}
+        if ($NoInput) {
+            $read=@('snapshot','--window',"$($win[0].id)",'--no-screenshot','--llm')
+            $brief=Invoke-AcuTool $a acu_batch @{steps=(,$read);summary=$true}
+            if (!$brief.ok -or $brief.batch.completed -ne 1 -or $brief.batch.PSObject.Properties['final']) {throw "Compact read failed $($brief | ConvertTo-Json)"}
+            $badCheck=$read+@('--verify-text','MissingLabelQX3','--verify-ms','0')
+            $failed=Invoke-AcuTool $a acu_batch @{steps=@($badCheck,$read);summary=$true}
+            if ($failed.batch.phase -ne 'verify' -or $failed.batch.step -ne 1 -or $failed.error.retryable -ne $false) {throw "Bad verification $($failed | ConvertTo-Json)"}
+            Write-Output "Compact UIA read and verification guard passed ($($failed.error.code))"
+            continue
+        }
         $snapshot=Invoke-AcuTool $a acu_snapshot @{window=$win[0].id;activate=$true}
         if(!$snapshot.ok -or $snapshot.state.window.id -ne $win[0].id){throw "MCP activation failed $($snapshot.error.code)"}
         Write-Output "Snapshot activation $($snapshot.state.activation)"
     }
+    if ($NoInput) {return}
     $tap=@('key','--window',"$($win[0].id)",'--foreground-only','--key','right')
+    $check=@('snapshot','--window',"$($win[0].id)",'--fast','--llm','--verify-text','Verify')
+    $brief=Invoke-AcuTool $a acu_batch @{steps=(,$check);summary=$true}
+    if (!$brief.ok -or $brief.batch.verified[0] -ne 1 -or $brief.batch.PSObject.Properties['final']) {throw "Summary failed $($brief | ConvertTo-Json -Depth 5)"}
+    $check[-1]='MissingLabelQX3'
+    $fail=Invoke-AcuTool $a acu_batch @{steps=@(($check+@('--verify-ms','0')),$tap);summary=$true}
+    if ($fail.ok -or $fail.batch.phase -ne 'verify' -or $fail.batch.step -ne 1 -or $fail.error.retryable -ne $false) {throw 'Verification guard failed'}
+    'Verified compact response and failed-check stop'
+    $wid="$($win[0].id)"
+    $tree=Invoke-AcuTool $a acu_batch @{steps=(,@('snapshot','--window',$wid,'--no-screenshot'))}
+    $editor=$tree.batch.final.state.uia.elements | Where-Object control_type -eq 'Edit' | Select-Object -First 1
+    if (!$editor) {throw 'Test editor missing'}
+    $click=Invoke-AcuTool $a acu_batch @{steps=(,@('click','--window',$wid,'--element',"$($editor.index)",'--foreground-only'))}
+    if (!$click.ok) {throw "Click failed $($click.error.code)"}
+    $stamp=Join-Path $session 'last-action'
+    $begin=[long](Get-Content -LiteralPath $stamp -Raw)
+    $typed=Invoke-AcuTool $a acu_batch @{steps=(,@('type','--window',$wid,'--text','Slidehand','--foreground-only'))}
+    $gap=([long](Get-Content -LiteralPath $stamp -Raw)-$begin)*1000/[Diagnostics.Stopwatch]::Frequency
+    Start-Sleep -Milliseconds 150
+    if (!$typed.ok -or $gap -ge 1000 -or !(Select-String -LiteralPath $log -Quiet -Pattern '^text=Slidehand$')) {throw "Editor fast path failed $gap ms $($typed.error.code)"}
+    "Click to typing {0:F1} ms" -f $gap
+    Add-Type -Namespace AcuTest -Name Keys -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern short GetAsyncKeyState(int k);'
+    if ([AcuTest.Keys]::GetAsyncKeyState(17) -lt 0) {throw 'Ctrl already held'}
+    $down=@('key-down','--window',$wid,'--foreground-only','--key','ctrl')
+    $delay=$tap+@('--action-gap-ms','5000')
+    $req=@{jsonrpc='2.0';id=409;method='tools/call';params=@{name='acu_batch';arguments=@{steps=@($down,$delay)}}}
+    $a.StandardInput.WriteLine((ConvertTo-Json -InputObject $req -Depth 10 -Compress))
+    $timer.Restart()
+    while ([AcuTest.Keys]::GetAsyncKeyState(17) -ge 0) {
+        if ($timer.ElapsedMilliseconds -gt 3500) {throw 'Ctrl not pressed'}
+        Start-Sleep -Milliseconds 10
+    }
+    $a.StandardInput.WriteLine('{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":409}}')
+    $r=(Read-AcuEvent $a).result.content[0].text | ConvertFrom-Json
+    if ($r.error.code -ne 'request_cancelled' -or $r.batch.step -ne 2 -or $r.batch.release_failed.Count -or
+        (Test-Path "$session/held-key-017") -or [AcuTest.Keys]::GetAsyncKeyState(17) -lt 0) {throw "Held key cleanup failure $($r | ConvertTo-Json)"}
+    'Request cancellation released Ctrl'
     $first=Invoke-AcuTool $a acu_batch @{steps=(,$tap)}
     if (!$first.ok) {throw "MCP key failed $($first.error.code)"}
     $stamp=Join-Path $session 'last-action'

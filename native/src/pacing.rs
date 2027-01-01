@@ -103,7 +103,7 @@ impl App {
         unsafe { QueryPerformanceFrequency(&mut frequency) };
         let last = self.last_action()?;
         let delay = remaining_ms(last, ticks(), frequency as u64, gap);
-        if delay > 0 && a.plain_typing() && a.get("action-gap-ms").is_none() {
+        if delay > 0 && gap == MIN_MS && a.plain_typing() && a.get("action-gap-ms").is_none() {
             self.continuing_editor = self.same_editor(a, last);
             if self.continuing_editor.is_some() {
                 return Ok(());

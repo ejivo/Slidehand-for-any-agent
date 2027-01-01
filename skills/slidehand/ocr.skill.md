@@ -22,7 +22,7 @@
 
 ## 局部识别
 
-局部识别需要独立运行的托管进程。注册一次后，在启动 MCP 前执行 `cu.ps1 host start`，也可使用已注册托管任务的命令行会话。直接启动的 MCP 能返回差异，但无法复用局部画面。请求使用 `{"window":123,"delta":true,"local_ocr":true}` 或 `snapshot --window 123 --fast --delta --local-ocr`。
+直接连接 MCP 或使用托管进程时可按需启用局部识别。用 `{"window":123,"delta":true,"local_ocr":true}` 或托管命令 `snapshot --window 123 --fast --delta --local-ocr`。局部报告仅用于观察。点击前请核验实时目标。
 
 `partial:true` 表示仅扫描了部分区域。大范围变化和标签查询使用完整识别。遇到歧义、局部结果或低对比度时，操作前先查看最新完整截图或无障碍控件。
 

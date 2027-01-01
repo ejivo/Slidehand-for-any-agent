@@ -248,53 +248,78 @@ fn strip(old: &Frame, img: &RgbaImage) -> Option<Vec<Label>> {
         return None;
     }
     let stride = img.width() as usize * 4;
-    let mut changes = old
+    let changes = old
         .img
         .as_raw()
         .chunks_exact(stride)
         .zip(img.as_raw().chunks_exact(stride))
         .enumerate()
         .filter_map(|(i, (a, b))| (a != b).then_some(i as i32));
-    let first = changes.next()?;
-    let last = changes.next_back().unwrap_or(first);
-    let mut top = (first - 48).max(0);
-    let mut bottom = (last + 49).min(img.height() as i32);
-    for _ in 0..4 {
-        let before = (top, bottom);
-        for (_, [_, t, _, b]) in &old.rows {
-            if *t < bottom && *b > top {
-                top = top.min((*t - 8).max(0));
-                bottom = bottom.max((*b + 8).min(img.height() as i32));
+    let height = img.height() as i32;
+    let mut bands: Vec<(i32, i32)> = Vec::new();
+    for y in changes {
+        let top = (y - 48).max(0);
+        let bottom = (y + 49).min(height);
+        if let Some(last) = bands.last_mut().filter(|last| top <= last.1) {
+            last.1 = bottom;
+            if (bottom - last.0) * 2 > height {
+                return None;
+            }
+        } else {
+            if bands.len() == 3 {
+                return None;
+            }
+            bands.push((top, bottom));
+        }
+    }
+    if bands.is_empty() {
+        return Some(old.rows.clone());
+    }
+    for (top, bottom) in &mut bands {
+        for _ in 0..4 {
+            let before = (*top, *bottom);
+            for (_, [_, t, _, b]) in &old.rows {
+                if *t < *bottom && *b > *top {
+                    *top = (*top).min((*t - 8).max(0));
+                    *bottom = (*bottom).max((*b + 8).min(height));
+                }
+            }
+            if before == (*top, *bottom) {
+                break;
             }
         }
-        if before == (top, bottom) {
-            break;
-        }
-    }
-    if (bottom - top) * 2 > img.height() as i32
-        || old
+        if old
             .rows
             .iter()
-            .any(|(_, [_, t, _, b])| (*t < top && *b > top) || (*t < bottom && *b > bottom))
-    {
-        return None;
-    }
-    let crop = image::imageops::crop_imm(img, 0, top as u32, img.width(), (bottom - top) as u32)
-        .to_image();
-    let mut rows = winrt(&crop).ok()?;
-    for (_, r) in &mut rows {
-        r[1] += top;
-        r[3] += top;
-        if (top > 0 && r[1] <= top + 2) || (bottom < img.height() as i32 && r[3] >= bottom - 2) {
+            .any(|(_, [_, t, _, b])| (*t < *top && *b > *top) || (*t < *bottom && *b > *bottom))
+        {
             return None;
         }
     }
-    rows.extend(
-        old.rows
-            .iter()
-            .filter(|(_, r)| r[3] <= top || r[1] >= bottom)
-            .cloned(),
-    );
+    if bands.windows(2).any(|b| b[0].1 >= b[1].0)
+        || bands.iter().map(|(t, b)| b - t).sum::<i32>() * 2 > height
+    {
+        return None;
+    }
+    let mut rows: Vec<_> = old
+        .rows
+        .iter()
+        .filter(|(_, r)| bands.iter().all(|&(t, b)| r[3] <= t || r[1] >= b))
+        .cloned()
+        .collect();
+    for (top, bottom) in bands {
+        let crop =
+            image::imageops::crop_imm(img, 0, top as u32, img.width(), (bottom - top) as u32)
+                .to_image();
+        for (label, mut r) in winrt(&crop).ok()? {
+            r[1] += top;
+            r[3] += top;
+            if (top > 0 && r[1] <= top + 2) || (bottom < height && r[3] >= bottom - 2) {
+                return None;
+            }
+            rows.push((label, r));
+        }
+    }
     rows.sort_by_key(|(_, r)| (r[1], r[0]));
     Some(rows)
 }
@@ -389,10 +414,10 @@ impl App {
         } else {
             s["baseline"] = json!(true)
         }
-        let size = serde_json::to_vec(&next)?.len();
+        let data = serde_json::to_vec(&next)?;
         for path in page_file.iter().chain([&global]) {
-            if cache::trim(&self.dir, path, size as u64).is_ok() {
-                write(path, &next)?
+            if cache::trim(&self.dir, path, data.len() as u64).is_ok() {
+                write_bytes(path, &data)?
             } else {
                 let _ = fs::remove_file(path);
             }
@@ -940,11 +965,17 @@ mod tests {
             }
         }
         assert_eq!(strip(&old, &new).unwrap(), old.rows[..1]);
+        assert_eq!(strip(&old, &old.img).unwrap(), old.rows);
         old.age = 8;
+        assert!(strip(&old, &old.img).is_none());
         assert!(strip(&old, &new).is_none());
         old.age = 0;
+        old.img = new.clone();
         old.img.put_pixel(2, 2, image::Rgba([0, 0, 0, 255]));
         old.img.put_pixel(2, 410, image::Rgba([0, 0, 0, 255]));
+        assert_eq!(strip(&old, &new).unwrap(), old.rows[1..]);
+        old.img.put_pixel(2, 150, image::Rgba([0, 0, 0, 255]));
+        old.img.put_pixel(2, 240, image::Rgba([0, 0, 0, 255]));
         assert!(strip(&old, &new).is_none());
         close();
         unsafe { windows::Win32::System::WinRT::RoUninitialize() };
@@ -1410,9 +1441,9 @@ impl App {
             }
             self.store_capture(image, &path)?;
             cached["png_digest"] = digest.clone();
-            let size = serde_json::to_vec(&cached)?.len() as u64;
-            if cache::trim(&self.dir, &metadata, size).is_ok() {
-                let _ = write(&metadata, &cached);
+            let data = serde_json::to_vec(&cached)?;
+            if cache::trim(&self.dir, &metadata, data.len() as u64).is_ok() {
+                let _ = write_bytes(&metadata, &data);
             }
         }
         if let Some(target) = export {
@@ -1455,7 +1486,7 @@ impl App {
                     self,
                     &img,
                     compare_engines,
-                    (!compare && a.has("local-ocr") && self.client.is_some()).then_some(id),
+                    (!compare && a.has("local-ocr")).then_some(id),
                 ))
             };
             s["screenshot"] =
@@ -1468,7 +1499,7 @@ impl App {
                     let dest = self.cached(id);
                     if let Ok(data) = serde_json::to_vec(&cache) {
                         if cache::trim(&self.dir, &dest, data.len() as u64).is_ok() {
-                            let _ = write(&dest, &cache);
+                            let _ = write_bytes(&dest, &data);
                         }
                     }
                 }

@@ -100,7 +100,11 @@ CLI 返回 UTF-8 JSON。`snapshot --save-screenshot <路径.png>` 可把截图�
 
 连续观察推荐 `snapshot --window 123 --fast --delta --local-ocr`。首次返回精简基线，后续仅返回变化的行及 removed 中的旧行。rows_changed 仅表示可见输出行发生了变化。可传 `--base-id <上一次的 observation_id>`，基线丢失或不匹配会返回新的 baseline。阅读基线时也要保留 truncated 和 review_image 提示。窗口切换、条件查询变化或布局变化后，用完整快照核对位置。
 
-局部 OCR 仅在常驻宿主中按需启用，保留最近一个窗口的一帧，最多 64 MiB。对窄条变化区域加上下文后识别，最多连续复用八次。变化过大、边界不可靠、双路比对、--find 和文字操作均走完整识别。partial 为 true 时结果用于观察。浅色按钮会复查边界与文字，必要时在同一坐标查询 UIA。遇到 conflict 或 ocr_unconfirmed 先核对截图。
+直接连接的 MCP 和常驻宿主均可按需启用局部 OCR，保留最近一个窗口的一帧，最多 64 MiB。每次识别最多三段带上下文的变化区域，最多连续复用八次。区域合计超过半屏、边界不可靠、双路比对、`--find` 和文字操作均走完整识别。`partial` 为真时仅用于观察。
+
+MCP 可向 `acu_batch` 传入 `{"summary":true,"steps":[["click-label","--window","123","--text","展开详情","--verify-text","收起详情","--verify-ms","3000"]]}`。`summary` 省略成功时的 `batch.final`。`batch.verified` 记录核验通过的步骤编号。核验只检查文字是否存在，不能证明该动作导致了变化。失败时若 `batch.phase` 为 `verify`，操作可能已经生效，先重新观察，禁止重放。
+
+宿主可用 `notifications/cancelled` 指定原请求的 `requestId`。主包快照和批次在下次检查时停止，返回 `request_cancelled`。已派发的动作无法撤销。阻塞的系统调用可能延迟响应。实体 Esc 仍会暂停会话。
 
 已知目标和预期结果时，用一次 `batch --file steps.json` 在本机完成查找、点击和验证。下例假设前台窗口 ID 为 123，点击“展开详情”后出现“收起详情”。
 
@@ -132,7 +136,7 @@ CLI 返回 UTF-8 JSON。`snapshot --save-screenshot <路径.png>` 可把截图�
 
 `batch --file <路径.json>` 在当前会话里执行一组桌面命令。每步是一个 CLI 参数数组。支持截图、检查文字、鼠标和键盘动作以及 UI Automation 操作。可以先取快照，再把已确定的窗口和坐标写进批次。
 
-同一会话内，连续输入默认至少间隔 1 秒，适用于 CLI、MCP 和批次。首个动作立即执行。执行器从上个动作完成时计时，扣除已过去的时间。截图、OCR 和释放按键无需等待。双击、拖动和一次键入内部的节奏保持原样。批次的 60 秒执行预算另计强制等待时间。
+默认输入间隔为 1 秒，按上一动作结束后的剩余时间计算。普通单击命中已聚焦的非密码编辑框后，可立即键入纯文本。批次内移动后原位单击，或按下 Ctrl、Shift 后单击，经窗口、光标或按键状态核验可跳过等待。指定 `--action-gap-ms` 或配置超过 1 秒的间隔时仍会等待。截图、OCR 和松键无需等待。批次的 60 秒执行预算另计强制等待时间。
 
 慢窗口可在下一步加 `--action-gap-ms 3000`，或运行 `.\cu.exe config set --action-gap-ms 2000` 持久设置最小间隔。两者取较大值，均只接受 1000 到 5000 的整数毫秒数。用 `.\cu.exe config set --action-gap-ms 1000` 恢复默认。若下一步依赖加载结果，请先用 `expect-text --window 123 --text "完成" --wait-ms 5000` 验证目标，布局变化后重新定位。
 

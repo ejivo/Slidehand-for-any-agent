@@ -14,8 +14,8 @@ fn tools() -> V {
          "inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
         {"name":"acu_snapshot","description":"Use OCR rows first. Use find for labels, controls for UI Automation, delta for changes including revisits. Reuse only a retained base_id. page.known is a structural hint. Verify live targets. Request include_image only for visual or unresolved targets. Coordinates are screenshot pixels.",
          "inputSchema":{"type":"object","properties":{"window":{"type":"integer","minimum":1},"activate":{"type":"boolean"},"controls":{"type":"boolean"},"find":{"type":"string","minLength":1},"delta":{"type":"boolean"},"base_id":{"type":"string"},"local_ocr":{"type":"boolean"},"include_image":{"type":"boolean"}},"additionalProperties":false}},
-        {"name":"acu_batch","description":"Run 1 to 24 desktop CLI argument arrays in order. Each value is a string. Use snapshot, expect-text, click-label, click, move, scroll, hold, drag, type, key, key-down, key-up, select, perform, set-value. Inputs are spaced at least 1 s apart except same-field typing and key releases. For slow windows add --action-gap-ms 1000..5000 to the next input. Check required results with expect-text. Stops on failure. Returns last result.",
-         "inputSchema":{"type":"object","properties":{"steps":{"type":"array","minItems":1,"maxItems":24,"items":{"type":"array","minItems":1,"items":{"type":"string"}}}},"required":["steps"],"additionalProperties":false}}
+        {"name":"acu_batch","description":"Run 1-24 desktop CLI argument arrays in order. Use snapshot, expect-text, click-label, click, move, scroll, hold, drag, type, key, key-down, key-up, select, perform, set-value. Default input gap 1 s with verified fast paths. Set --action-gap-ms 1000..5000 for slow targets. Add --verify-text LABEL and optional --verify-ms 0..5000 to check text after a step. Stop on failure. Do not replay if phase=verify. summary=true omits the last result.",
+         "inputSchema":{"type":"object","properties":{"summary":{"type":"boolean"},"steps":{"type":"array","minItems":1,"maxItems":24,"items":{"type":"array","minItems":1,"items":{"type":"string"}}}},"required":["steps"],"additionalProperties":false}}
     ]})
 }
 fn argv(name: &str, p: &V) -> R<Vec<String>> {
@@ -54,7 +54,11 @@ fn argv(name: &str, p: &V) -> R<Vec<String>> {
                 }
             }
         }
-        "acu_batch" if fields.len() == 1 => {
+        "acu_batch"
+            if fields
+                .iter()
+                .all(|(k, v)| k == "steps" || (k == "summary" && v.is_boolean())) =>
+        {
             let rows: Vec<Vec<String>> = serde_json::from_value(p["steps"].clone())?;
             if !(1..=24).contains(&rows.len()) {
                 return err("invalid_batch");
@@ -71,6 +75,7 @@ fn argv(name: &str, p: &V) -> R<Vec<String>> {
                             | "auto-pointer"
                             | "probe"
                             | "mcp-owner"
+                            | "request-token"
                     ) || k.ends_with("-file")
                 }) {
                     return err("invalid_option");
@@ -81,6 +86,9 @@ fn argv(name: &str, p: &V) -> R<Vec<String>> {
                 "--auto-pointer".into(),
                 format!("--steps={}", p["steps"]),
             ]);
+            if p["summary"] == true {
+                out.push("--compact".into());
+            }
         }
         _ => return err("invalid_arguments"),
     }
@@ -93,30 +101,80 @@ fn send(v: &V) -> io::Result<()> {
     output.flush()
 }
 
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+// One event per request, shared with the optional Windows host.
+pub struct Signal(OwnedHandle);
+impl Signal {
+    fn create(token: &str) -> R<Self> {
+        let name = wide(&format!("Local\\Slidehand-request-{token}"));
+        let h = unsafe { CreateEventW(null(), 1, 0, name.as_ptr()) };
+        if h.is_null() {
+            return err("cancel_unavailable");
+        }
+        Ok(Self(unsafe { OwnedHandle::from_raw_handle(h) }))
+    }
+    pub fn open(token: &str) -> R<Self> {
+        if token.is_empty()
+            || token.len() > 64
+            || !token.bytes().all(|c| c.is_ascii_digit() || c == b'-')
+        {
+            return err("invalid_request_token");
+        }
+        let name = wide(&format!("Local\\Slidehand-request-{token}"));
+        let h = unsafe { OpenEventW(0x0010_0000, 0, name.as_ptr()) };
+        if h.is_null() {
+            return err("cancel_unavailable");
+        }
+        Ok(Self(unsafe { OwnedHandle::from_raw_handle(h) }))
+    }
+    pub fn cancelled(&self) -> bool {
+        unsafe { WaitForSingleObject(self.0.as_raw_handle(), 0) != WAIT_TIMEOUT }
+    }
+    fn signal(&self) {
+        unsafe {
+            SetEvent(self.0.as_raw_handle());
+        }
+    }
+}
+type Requests = Arc<Mutex<HashMap<String, (String, Signal)>>>;
 static DISCONNECTED: AtomicBool = AtomicBool::new(false);
 
-fn disconnect(tx: &mpsc::SyncSender<Vec<u8>>) {
+enum Incoming {
+    Wake,
+    Invalid,
+    Request(V, Option<String>),
+}
+type Sender = mpsc::SyncSender<Incoming>;
+fn disconnect(tx: &Sender) {
     DISCONNECTED.store(true, Ordering::Release);
-    let _ = tx.try_send(Vec::new());
+    let _ = tx.try_send(Incoming::Wake);
 }
 
-fn watch_agent(tx: mpsc::SyncSender<Vec<u8>>) {
+fn watch_agent(tx: Sender) {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
     let mut pid = 0;
     unsafe {
         if GetNamedPipeServerProcessId(io::stdin().as_raw_handle(), &mut pid) == 0
-            || pid == 0 || pid == std::process::id() {
+            || pid == 0
+            || pid == std::process::id()
+        {
             return;
         }
         let handle = OpenProcess(0x0010_0000, 0, pid);
-        if handle.is_null() { return; }
+        if handle.is_null() {
+            return;
+        }
         let raw = handle as usize;
         std::thread::spawn(move || {
             let exited = WaitForSingleObject(raw as _, u32::MAX) == 0;
             CloseHandle(raw as _);
-            if exited { disconnect(&tx); }
+            if exited {
+                disconnect(&tx);
+            }
         });
     }
 }
@@ -128,7 +186,7 @@ struct EscapeWatch {
     worker: Option<std::thread::JoinHandle<()>>,
 }
 impl EscapeWatch {
-    fn new(dir: PathBuf, home: PathBuf, session: V, wake: mpsc::SyncSender<Vec<u8>>) -> Self {
+    fn new(dir: PathBuf, home: PathBuf, session: V, wake: Sender) -> Self {
         let cancelled = std::sync::Arc::new(AtomicBool::new(false));
         let signal = cancelled.clone();
         let (stop, rx) = mpsc::channel();
@@ -151,7 +209,7 @@ impl EscapeWatch {
                             "code":"user_cancelled","source":"physical_esc","paused":true,
                             "retryable":false,"message":PAUSE_MESSAGE}}}));
                     signal.store(true, Ordering::Release);
-                    let _ = wake.try_send(Vec::new());
+                    let _ = wake.try_send(Incoming::Wake);
                     break;
                 }
                 if !matches!(
@@ -179,7 +237,9 @@ impl Drop for EscapeWatch {
 }
 
 struct Connection {
-    wake: mpsc::SyncSender<Vec<u8>>,
+    requests: Requests,
+    token: Option<String>,
+    wake: Sender,
     watch: Option<EscapeWatch>,
     owner: String,
     initialized: bool,
@@ -187,9 +247,11 @@ struct Connection {
     last: Instant,
 }
 impl Connection {
-    fn new(wake: mpsc::SyncSender<Vec<u8>>) -> Self {
+    fn new(wake: Sender) -> Self {
         Self {
             wake,
+            requests: Requests::default(),
+            token: None,
             owner: format!("{}-{}", std::process::id(), now()),
             watch: None,
             initialized: false,
@@ -209,6 +271,9 @@ impl Connection {
             return Ok(json!({"ok":true,"session":{"active":false,"paused":app.paused()}}));
         }
         args.push(format!("--mcp-owner={}", self.owner));
+        if let Some(token) = &self.token {
+            args.push(format!("--request-token={token}"));
+        }
         let a = Args::parse(&args)?;
         if name == "acu_windows" {
             app.check_owner(&self.owner, &a)?;
@@ -320,9 +385,10 @@ impl Drop for Connection {
     }
 }
 pub fn serve() -> R<()> {
-    let (tx, rx) = mpsc::sync_channel(1);
+    let (tx, rx) = mpsc::sync_channel(16);
     watch_agent(tx.clone());
     let mut conn = Connection::new(tx.clone());
+    let requests = conn.requests.clone();
     std::thread::spawn(move || {
         let mut input = io::stdin().lock();
         loop {
@@ -333,8 +399,63 @@ pub fn serve() -> R<()> {
                 .read_until(b'\n', &mut line)
             {
                 Ok(n) if n > 0 && n <= LIMIT => {
-                    if tx.send(line).is_err() {
-                        break;
+                    // Consume cancellation on the reader, even while dispatch is blocked.
+                    let mut registered = None;
+                    let parsed = serde_json::from_slice::<V>(&line);
+                    if let Ok(req) = &parsed {
+                        if req["jsonrpc"] == "2.0"
+                            && req.get("id").is_none()
+                            && req["method"] == "notifications/cancelled"
+                        {
+                            let id = req["params"]["requestId"].to_string();
+                            if let Some((_, event)) = requests.lock().unwrap().get(&id) {
+                                event.signal();
+                            }
+                            continue;
+                        }
+                        let id = &req["id"];
+                        if req["jsonrpc"] == "2.0"
+                            && req["method"] == "tools/call"
+                            && (id.is_string() || id.is_i64() || id.is_u64())
+                            && matches!(
+                                req["params"]["name"].as_str(),
+                                Some("acu_batch" | "acu_snapshot")
+                            )
+                        {
+                            let mut active = requests.lock().unwrap();
+                            let key = id.to_string();
+                            let token = format!("{}-{}", std::process::id(), now());
+                            if active.contains_key(&key) {
+                                let _ = send(
+                                    &json!({"jsonrpc":"2.0","id":id,"error":{"code":-32600,"message":"Duplicate request id"}}),
+                                );
+                                continue;
+                            }
+                            let Ok(event) = Signal::create(&token) else {
+                                break;
+                            };
+                            active.insert(key.clone(), (token, event));
+                            registered = Some(key);
+                        }
+                    }
+                    let message = match parsed {
+                        Ok(req) => Incoming::Request(req, registered),
+                        Err(_) => Incoming::Invalid,
+                    };
+                    if let Err(failed) = tx.try_send(message) {
+                        let mpsc::TrySendError::Full(message) = failed else {
+                            break;
+                        };
+                        if let Incoming::Request(req, key) = message {
+                            if let Some(key) = key {
+                                requests.lock().unwrap().remove(&key);
+                            }
+                            if let Some(id) = req.get("id") {
+                                let _ = send(
+                                    &json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"Queue full"}}),
+                                );
+                            }
+                        }
                     }
                 }
                 _ => break,
@@ -343,7 +464,9 @@ pub fn serve() -> R<()> {
         disconnect(&tx);
     });
     loop {
-        if DISCONNECTED.load(Ordering::Acquire) { break; }
+        if DISCONNECTED.load(Ordering::Acquire) {
+            break;
+        }
         let wait = if conn.active {
             IDLE.saturating_sub(conn.last.elapsed())
         } else {
@@ -358,16 +481,30 @@ pub fn serve() -> R<()> {
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(_) => break,
         };
-        if conn.watch.as_ref().is_some_and(|w| w.cancelled.load(Ordering::Acquire)) {
+        if conn
+            .watch
+            .as_ref()
+            .is_some_and(|w| w.cancelled.load(Ordering::Acquire))
+        {
             conn.cleanup();
         }
-        if line.is_empty() { continue; }
         if DISCONNECTED.load(Ordering::Acquire) {
             break;
         }
-        let reply = match serde_json::from_slice(&line) {
-            Ok(req) => conn.dispatch(req),
-            Err(_) => Some(
+        let reply = match line {
+            Incoming::Wake => continue,
+            Incoming::Request(req, key) => {
+                if let Some(k) = key.as_ref() {
+                    conn.token = conn.requests.lock().unwrap().get(k).map(|(t, _)| t.clone());
+                }
+                let reply = conn.dispatch(req);
+                conn.token = None;
+                if let Some(k) = key {
+                    conn.requests.lock().unwrap().remove(&k);
+                }
+                reply
+            }
+            Incoming::Invalid => Some(
                 json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}),
             ),
         };
@@ -393,7 +530,31 @@ mod tests {
         assert!(!c.active)
     }
     #[test]
+    fn request_events_are_isolated() {
+        let token = format!("{}-{}", std::process::id(), now());
+        let event = Signal::create(&token).unwrap();
+        let worker = Signal::open(&token).unwrap();
+        let other = Signal::create(&format!("{token}-1")).unwrap();
+        assert!(!worker.cancelled());
+        event.signal();
+        assert!(worker.cancelled());
+        assert!(!other.cancelled());
+        assert!(Signal::open("../outside").is_err());
+    }
+    #[test]
     fn constrain_arguments() {
+        assert!(argv(
+            "acu_batch",
+            &json!({"summary":"true","steps":[["snapshot"]]})
+        )
+        .is_err());
+        assert!(argv(
+            "acu_batch",
+            &json!({"steps":[["snapshot","--request-token=1"]]})
+        )
+        .is_err());
+        let compact = argv("acu_batch", &json!({"summary":true,"steps":[["snapshot"]]})).unwrap();
+        assert!(Args::parse(&compact).unwrap().has("compact"));
         assert!(argv("acu_batch", &json!({"steps":[["type","--text-file=test"]]})).is_err());
         assert!(argv("acu_snapshot", &json!({"window":0})).is_err());
         let a =

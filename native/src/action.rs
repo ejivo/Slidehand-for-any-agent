@@ -551,7 +551,7 @@ impl App {
                     return Ok(plan);
                 }
                 self.compat_input(&plan["pointer"])?;
-                self.mark_action()?;
+                self.record_pointer(a, id, p)?;
                 Ok(json!({"action":cmd,"window":id,"method":"desktop-input"}))
             };
             if self.end.is_some() && a.get("input") == Some("desktop") {
@@ -643,6 +643,11 @@ impl App {
         if keyboard {
             self.keyboard(a, id, &|| {
                 guard()?;
+                if let Some(editor) = &self.continuing_editor {
+                    if access::focused_editor(id)? != *editor {
+                        return err("focus_changed");
+                    }
+                }
                 if let Some(check) = &focus {
                     check()?;
                 }
@@ -651,6 +656,8 @@ impl App {
         }
         if let Some(editor) = editor {
             self.mark_typing(editor)?;
+        } else if let Some(p) = point {
+            self.record_pointer(a, id, p)?;
         } else {
             self.mark_action()?;
         }
@@ -688,6 +695,55 @@ impl App {
             }
         }
         Ok(result)
+    }
+    pub fn ready_pair(&self, prev: &Args, next: &Args) -> bool {
+        if next.cmd != "click"
+            || self.cfg["action_gap_ms"] != 1000
+            || next.get("action-gap-ms").is_some()
+            || next.get("if-text").is_some()
+            || next.get("button").unwrap_or("left") != "left"
+            || next.get("count").unwrap_or("1") != "1"
+        {
+            return false;
+        }
+        let Ok(id) = next.hwnd() else { return false };
+        if prev.hwnd().ok() != Some(id) || desktop::fg() != id {
+            return false;
+        }
+        match prev.cmd.as_str() {
+            "move" => {
+                let Ok(obs) = read(&self.path(id)) else {
+                    return false;
+                };
+                let (Ok(x), Ok(y)) = (next.number("x"), next.number("y")) else {
+                    return false;
+                };
+                prev.get("x") == next.get("x")
+                    && prev.get("y") == next.get("y")
+                    && next.get("element").is_none()
+                    && coord(&obs, x, y).is_ok_and(|p| cursor().ok() == Some(p))
+            }
+            "key-down" => prev.get("key").and_then(|k| vk(k).ok()).is_some_and(|v| {
+                matches!(v, 16 | 17)
+                    && self.dir.join(format!("held-key-{v:03}")).exists()
+                    && unsafe { GetAsyncKeyState(v as i32) < 0 }
+            }),
+            _ => false,
+        }
+    }
+    fn record_pointer(&self, a: &Args, id: usize, p: (i32, i32)) -> R<()> {
+        if a.cmd == "click"
+            && a.get("button").unwrap_or("left") == "left"
+            && a.get("count").unwrap_or("1") == "1"
+            && self.cfg["uia_enabled"] == true
+            && self.cfg["action_gap_ms"] == 1000
+            && cursor().ok() == Some(p)
+        {
+            if let Ok(editor) = access::clicked_editor(id, p) {
+                return self.mark_typing(editor);
+            }
+        }
+        self.mark_action()
     }
     pub fn wait_label(&self, a: &Args) -> R<V> {
         let id = a.hwnd()?;

@@ -103,6 +103,9 @@ impl App {
         if self.dir.join("cancel").exists() {
             return err("user_cancelled");
         }
+        if self.cancel.as_ref().is_some_and(mcp::Signal::cancelled) {
+            return err("request_cancelled");
+        }
         if self.dir.join("stop").exists() || !alive(&self.record()) {
             return err("no_active_session");
         }
@@ -193,7 +196,11 @@ impl App {
         fs::create_dir(&self.dir)?;
         let mut c = Command::new(self.overlay());
         if let Some(owner) = a.get("mcp-owner") {
-            let pid = owner.split_once('-').ok_or("invalid_owner")?.0.parse::<u32>()?;
+            let pid = owner
+                .split_once('-')
+                .ok_or("invalid_owner")?
+                .0
+                .parse::<u32>()?;
             c.arg("--owner-pid").arg(pid.to_string());
         }
         for m in ["stop", "cancel", "ready", "error"] {
@@ -294,10 +301,12 @@ impl App {
                 let mut stopping = false;
                 let mut owner = None;
                 while !stopping
-                    && !owner.as_ref().is_some_and(|p: &std::os::windows::io::OwnedHandle| {
-                        use std::os::windows::io::AsRawHandle;
-                        unsafe { WaitForSingleObject(p.as_raw_handle(), 0) != WAIT_TIMEOUT }
-                    })
+                    && !owner
+                        .as_ref()
+                        .is_some_and(|p: &std::os::windows::io::OwnedHandle| {
+                            use std::os::windows::io::AsRawHandle;
+                            unsafe { WaitForSingleObject(p.as_raw_handle(), 0) != WAIT_TIMEOUT }
+                        })
                     && last.elapsed() < Duration::from_secs(600)
                     && !self.home.join("exit").exists()
                     && !self.dir.join("cancel").exists()
@@ -322,13 +331,19 @@ impl App {
                                     owner = None;
                                     if let Some(token) = a.get("mcp-owner") {
                                         use std::os::windows::io::FromRawHandle;
-                                        let pid = token.split_once('-').ok_or("invalid_owner")?.0.parse::<u32>()?;
+                                        let pid = token
+                                            .split_once('-')
+                                            .ok_or("invalid_owner")?
+                                            .0
+                                            .parse::<u32>()?;
                                         let h = unsafe { OpenProcess(SYNCHRONIZE_MASK, 0, pid) };
                                         if h.is_null() {
                                             stopping = true;
                                             return err("client_disconnected");
                                         }
-                                        owner = Some(unsafe { std::os::windows::io::OwnedHandle::from_raw_handle(h) });
+                                        owner = Some(unsafe {
+                                            std::os::windows::io::OwnedHandle::from_raw_handle(h)
+                                        });
                                     }
                                 }
                                 stopping = a.cmd == "session" && a.op == "stop" && result.is_ok();

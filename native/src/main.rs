@@ -65,8 +65,11 @@ fn read(p: &Path) -> R<V> {
     )?)
 }
 fn write(p: &Path, v: &V) -> R<()> {
+    write_bytes(p,&serde_json::to_vec(v)?)
+}
+fn write_bytes(p:&Path,data:&[u8])->R<()>{
     let tmp = p.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&tmp, serde_json::to_vec(v)?)?;
+    fs::write(&tmp, data)?;
     fs::rename(tmp, p)?;
     Ok(())
 }
@@ -210,6 +213,7 @@ impl Args {
     }
 }
 struct App {
+    cancel: Option<mcp::Signal>,
     client: Option<std::sync::Arc<ipc::Pipe>>,
     root: PathBuf,
     home: PathBuf,
@@ -241,6 +245,7 @@ impl App {
         }
         Ok(Self {
             client: None,
+            cancel: None,
             root,
             dir: home.join("rust-session"),
             home,
@@ -270,9 +275,14 @@ impl App {
             let _ = fs::write(self.dir.join("stop"), []);
         }
         let _lock = lock(&self.home.join("rust.lock"))?;
+        cache::reset();
         self.check_pause(a)?;
         if let Some(owner) = a.get("mcp-owner") {
             self.check_owner(owner, a)?;
+            if let Some(token) = a.get("request-token") {
+                self.cancel = Some(mcp::Signal::open(token)?);
+                self.require()?;
+            }
         }
         match a.cmd.as_str() {
             "config" => {
@@ -350,10 +360,25 @@ impl App {
             .map(|row| Args::parse(row))
             .collect::<R<Vec<_>>>()?;
         if steps.iter().any(lab::requested) {
+            if steps
+                .iter()
+                .any(|s| s.get("verify-text").is_some() || s.get("verify-ms").is_some())
+            {
+                return err("split_lab_batch");
+            }
             return lab::batch(self, &steps, &rows);
         }
         for s in &mut steps {
             self.action_gap(s)?;
+            if let Some(label) = s.get("verify-text") {
+                if label.trim().is_empty() || s.cmd == "key-up" || s.has("dry-run") {
+                    return err("invalid_condition");
+                }
+                s.hwnd()?;
+                s.limit("verify-ms", 1500, 5000)?;
+            } else if s.get("verify-ms").is_some() {
+                return err("invalid_condition");
+            }
             if a.has("auto-pointer") && matches!(s.cmd.as_str(), "click" | "scroll" | "click-label")
             {
                 s.v.insert("auto-pointer".into(), "true".into());
@@ -391,10 +416,17 @@ impl App {
         let mut held = Vec::new();
         let mut skipped = Vec::new();
         let mut last = V::Null;
+        let mut verified = Vec::new();
         for (i, s) in steps.iter().enumerate() {
+            let mut verifying = false;
             let step = (|| -> R<V> {
                 // Check conditions against the settled window, before resolving the target.
-                self.before_step(s)?;
+                if i > 0 && !skipped.contains(&i) && self.ready_pair(&steps[i - 1], s) {
+                    self.require()?;
+                    self.continuing_editor = None;
+                } else {
+                    self.before_step(s)?;
+                }
                 if let Some(label) = s.get("if-text") {
                     let mut probe = Args {
                         cmd: "expect-text".into(),
@@ -429,6 +461,22 @@ impl App {
                         held.push((code, s.req("key")?.to_owned()));
                     }
                 }
+                if let Some(label) = s.get("verify-text") {
+                    verifying = true;
+                    let mut probe = Args {
+                        cmd: "expect-text".into(),
+                        ..Default::default()
+                    };
+                    probe.v.insert("window".into(), s.req("window")?.into());
+                    probe.v.insert("text".into(), label.into());
+                    probe.v.insert(
+                        "wait-ms".into(),
+                        s.get("verify-ms").unwrap_or("1500").into(),
+                    );
+                    probe.v.insert("probe".into(), "true".into());
+                    self.execute(&probe)?;
+                    verified.push(i + 1);
+                }
                 Ok(result)
             })();
             match step {
@@ -447,11 +495,21 @@ impl App {
                     }
                     let mut v = error(&*e);
                     v["batch"] = json!({"step":i+1,"completed":i-skipped.len(),"command":s.cmd,"skipped":skipped,"release_failed":failed});
+                    v["batch"]["verified"] = json!(verified);
+                    if verifying {
+                        v["batch"]["phase"] = json!("verify");
+                        v["error"]["retryable"] = json!(false);
+                    }
                     return Ok(v);
                 }
             }
         }
-        Ok(json!({"batch":{"completed":steps.len()-skipped.len(),"skipped":skipped,"final":last}}))
+        let mut batch =
+            json!({"completed":steps.len()-skipped.len(),"skipped":skipped,"verified":verified});
+        if !a.has("compact") {
+            batch["final"] = last;
+        }
+        Ok(json!({"batch":batch}))
     }
     fn execute(&self, a: &Args) -> R<V> {
         self.require()?;

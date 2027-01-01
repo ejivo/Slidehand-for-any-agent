@@ -33,7 +33,7 @@ Slidehand 由 **[@zxiu210](https://github.com/zxiu210)** 主导开发，[@ejivo]
 
 ## 发行包
 
-当前 Windows 源码版本为 [0.4.5](docs/releases/0.4.5.md)，新增主包调度 Lab 0.2.1 连续操作的入口。原生 GPU 组件独立编号，沿用 0.4.0。下方下载链接指向已发布版本。
+当前 Windows 源码版本为 [0.4.5](docs/releases/0.4.5.md)，优化了键鼠等待、局部 OCR 和批次核验，支持 MCP 请求取消和主包调度 Lab。原生 GPU 组件沿用 0.4.0。下方下载链接指向已发布版本。
 
 Windows 0.4.4 新增按应用保存的页面记忆和整包更新。详见 [Windows 操作手册](docs/windows.md)。
 
