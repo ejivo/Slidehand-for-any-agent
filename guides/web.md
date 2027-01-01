@@ -1,4 +1,4 @@
-# Current-page browser experiment
+# 当前页面的浏览器操作实验
 
 ## 携程查票实测
 
@@ -32,40 +32,40 @@ pwsh -NoProfile -File tests/web-current.ps1 -Chinese -Managed -Rounds 12 -Escape
 
 开发机复测 12 轮，132 次操作通过，216 次请求按预期拒绝。热扫描中位数 27 毫秒，操作含核验中位数 90 毫秒，P95 为 994 毫秒。模拟取消后 69 毫秒退出。该组数据只覆盖 .NET UI Automation，未测中文 OCR。
 
-## Persistent .NET UI Automation worker
+## 常驻执行器与 .NET 界面自动化
 
-Use an active Slidehand Windows 0.4.4 CLI session and PowerShell 7.4 or newer. Pass the foreground browser window ID from the main CLI. Use the same ACU_HOME. Keep stdin open for the session.
+先用 Windows 主包 0.4.4 启动命令行会话，执行器需要 PowerShell 7.4 或更高版本。两个进程应使用相同的 `ACU_HOME`。从主包窗口列表取得前台浏览器的编号，替换示例中的 123。会话期间保持标准输入打开。
 
 ```powershell
 pwsh -NoProfile -File .\web-live.ps1 -Main 'C:\Slidehand' -Window 123
 ```
 
-Send one JSON object per line. Read each reply before sending the next request. Example for the local fixture
+每行发送一个 JSON 对象，收到回复后再发下一条。以下示例对应本地英文测试页，第二条请求需填入首次扫描返回的编号。
 
 ```json
 {"op":"scan"}
 {"op":"invoke","observation_id":"REPLACE_WITH_SCAN_ID","index":0,"text":"Run test","expect":"Complete"}
 ```
 
-Use the returned index, exact name and fresh observation ID. Choose a unique enabled button or link. The expected control must be absent before dispatch and appear in the same document afterwards. Rescan after dispatch. The confirmed target can be used immediately when the configured gap is 1000 ms. Other targets respect the main action gap.
+按扫描结果填写索引、完整名称和最新快照编号。选择名称唯一且已启用的按钮或链接。同一文档内执行操作时，预期控件应在执行前不存在、执行后出现。操作后重新扫描。若配置的间隔为 1000 毫秒，可立即操作已核验的下一目标。其他目标遵循主包的操作间隔。
 
-For navigation within the current tab, add `expect_title` with the exact destination document title. It must differ from the current title. The worker reacquires the document and waits up to five seconds for the title and unique expected control to match. Ordinary same-document verification waits up to 1.5 seconds. Rescan after each dispatch. Titles alone cannot establish a site's identity.
+在当前标签页跳转时，用 `expect_title` 指定目标文档的完整标题，且须与当前标题不同。执行器会重新定位文档，最多等待 5 秒，确认标题匹配且预期控件唯一。同页核验最多等待 1.5 秒。每次执行后重新扫描。仅凭标题无法确认网站身份。
 
 ```json
 {"op":"invoke","observation_id":"REPLACE_WITH_SCAN_ID","index":2,"text":"Open order","expect_title":"Slidehand Lab Web Fixture - Order","expect":"Confirm"}
 ```
 
-The worker checks foreground, identity, position, hit target, desktop and cancellation. Never repeat an action with an unknown outcome. Stop on cancellation. The worker exits on stdin EOF, session end or cancellation. MCP ownership, multiple visible documents and new tabs are outside this prototype. Rust OCR scanning remains a separate option.
+执行器会检查前台窗口、控件身份和位置、点击位置实际命中的控件、桌面状态及取消信号。结果不明时禁止重试。用户取消后立即停止。标准输入关闭、会话结束或收到取消信号时，执行器退出。当前不支持由 MCP 占用的会话、多文档操作和新标签页操作。也可单独使用 Rust 的 OCR 扫描。
 
-Use `pwsh -NoProfile -File tests/web-current.ps1 -Live -Managed -Tab -Navigation -Rounds 5 -Escape` to exercise duplicate labels, delayed controls, navigation, replay rejection and simulated cancellation.
+运行 `pwsh -NoProfile -File tests/web-current.ps1 -Live -Managed -Tab -Navigation -Rounds 5 -Escape`，测试重名控件、延迟加载、跨页跳转、旧请求拦截和模拟取消。
 
-Run `pwsh -NoProfile -File tests/web-current.ps1 -Live -Managed -Tab -Rounds 12 -Escape` with the main ZIP in the sibling checkout. The test uses a temporary limited interactive task, a guest Edge window on a local fixture and a simulated session cancel marker. The worker itself uses the current window.
+主包 ZIP 位于同级主仓库目录时，运行 `pwsh -NoProfile -File tests/web-current.ps1 -Live -Managed -Tab -Rounds 12 -Escape`。测试会创建普通权限的临时交互任务，用 Edge 访客窗口打开本地页面，并模拟会话取消。日常使用时，执行器直接操作当前窗口。
 
-On the development PC, 24 actions completed with verified results. First scan including process startup took 963 ms. Warm scans had a 16 ms median and 24 ms P95. Actions including verification had a 57 ms median and 64 ms P95. Switching between unrelated controls took 1001 ms. Idle cancellation took 78 ms. These measurements exclude model and network time and cover a small local page.
+开发机实测 24 次操作均完成核验。含进程启动的首次扫描耗时 963 毫秒。预热后扫描中位数为 16 毫秒，P95 为 24 毫秒。操作含核验中位数为 57 毫秒，P95 为 64 毫秒。切换到无关控件耗时 1001 毫秒，空闲时取消耗时 78 毫秒。样本来自小型本地页面，不含模型和网络耗时。
 
-## Rust CLI path
+## Rust 命令行入口
 
-Development source only. Keep the released add-on and main executables unchanged. Build the experimental executable in this checkout with PowerShell 7.
+以下示例用于从源码构建。在实验分支根目录用 PowerShell 7 运行，保留已发布的附属包和主包可执行文件。已解压 0.2.0 附属包时，可直接将 `$lab` 指向包内的 `lab.exe`。
 
 ```powershell
 cargo build --release --locked --manifest-path native/Cargo.toml
@@ -75,14 +75,14 @@ $main = 'C:\Slidehand'
 & "$main/cu.exe" windows
 ```
 
-Use a CLI session from an extracted Slidehand Windows 0.4.4 or newer package. Both processes must use the same ACU_HOME. An MCP-owned session is rejected. Keep the intended Chromium window in front. No browser extension, new profile or debugging port is needed for the commands.
+使用已解压的 Windows 主包 0.4.4 或更高兼容版本启动命令行会话。两个进程应使用同一个 `ACU_HOME`。若 MCP 已占用会话，执行器会拒绝接入。目标 Chromium 窗口须在前台。无需浏览器扩展、新配置文件或调试端口。
 
 ```powershell
-$id = 123 # Replace with the actual foreground window ID.
+$id = 123 # 替换为实际的前台窗口编号。
 & $lab web scan --main $main --window $id
 ```
 
-Inspect the returned rows [index, role, label]. Choose a verified target and use the exact observation ID and label. Use invoke for UIA buttons and links. Use click-text only when OCR returned a unique text candidate and its purpose is clear. OCR can also return plain text. Do not infer clickability or enabled state from text alone.
+返回行格式为 `[index, role, label]`，依次表示索引、角色和标签。确认目标后，使用对应的快照编号和完整标签。对 UIA 按钮和链接使用 `invoke`。只有 OCR 找到唯一文本且用途明确时才使用 `click-text`。正文也可能被识别为候选，不能仅凭文字判断控件能否点击或是否启用。
 
 ```powershell
 & $lab web invoke --main $main --window $id --observation-id 'STAMP' --index 0 --text 'Run test' --dry-run
@@ -90,8 +90,8 @@ Inspect the returned rows [index, role, label]. Choose a verified target and use
 & "$main/cu.exe" session stop
 ```
 
-Remove --dry-run only for an authorized action. Rescan after dispatch to verify the result. Never replay uncertain actions. Stop on user cancellation. The transient web observation contains labels and window information inside the main session directory. IA2 support is currently a capability probe only.
+仅在操作获授权后移除 `--dry-run`。执行后重新扫描核实结果。结果不明时禁止重复操作，用户取消时立即停止。临时网页快照包含标签和窗口信息，保存在主包会话目录中。IA2 目前仅检测接口是否可用。
 
-## Rust CLI tests
+## Rust 命令行测试
 
-Run `pwsh -File tests/web-current.ps1 -ReadOnly` for preflight. Omitting -ReadOnly attempts input on the local Edge fixture. The fixture uses a temporary guest profile. In the initial test environment UIA returned access denied, OCR preflight succeeded and Windows blocked physical input. UIA invocation and real click delivery remain unverified.
+运行 `pwsh -File tests/web-current.ps1 -ReadOnly` 进行预检。省略 `-ReadOnly` 会尝试在本地 Edge 测试页执行输入。测试使用临时访客配置。初次测试中 UIA 返回访问被拒绝，OCR 预检通过，Windows 拦截了物理输入。Rust 路径的 UIA 调用和实际点击仍未验证。

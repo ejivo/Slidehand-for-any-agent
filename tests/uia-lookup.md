@@ -1,50 +1,28 @@
-# Windows UIA lookup benchmark
+# Windows UIA 控件查找基准测试
 
-Run `tests/uia-lab.ps1` and then `tests/phase-two.ps1` on an interactive desktop.
-The first fixture has 100 labeled Windows Forms buttons and 107 UIA nodes.
-Each of 20 timed lookups checks a different button and a missing second name.
+在可交互的桌面上依次运行 `tests/uia-lab.ps1` 和 `tests/phase-two.ps1`。第一个 Windows Forms 测试窗口有 100 个带名称的按钮和 107 个 UIA 节点。计时共 20 次，每次查找一个不同的按钮，并同时查询一个不存在的名称。
 
-| Operation | Median (ms) | P95 (ms) |
+| 操作 | 中位数（毫秒） | P95（毫秒） |
 | --- | ---: | ---: |
-| Original lookup | 226.89 | 232.09 |
-| Warm lookup | 7.84 | 8.85 |
-| Recheck across 100 targets | 0.39 | 0.59 |
-| Full walk after changes | 223.61 | 235.62 |
+| 原始查找 | 226.89 | 232.09 |
+| 预热后查找 | 7.84 | 8.85 |
+| 在 100 个目标中复核 | 0.39 | 0.59 |
+| 界面变化后完整遍历 | 223.61 | 235.62 |
 
-Warm lookup enumerates native children and reads live button labels. It still
-scales with button count. Cold lookup and unsupported layouts can require a
-full walk. The fast path targets simple Windows Forms and #32770 windows.
-Only the Windows Forms fixture was measured. Browser and model latency are
-outside this benchmark.
+预热后仍需枚举原生子控件并读取当前按钮名称，耗时受按钮数量影响。首次查找或遇到不支持的布局时可能需要完整遍历。快速查找适用于简单的 Windows Forms 和 `#32770` 窗口。本次只测了 Windows Forms，不含浏览器及模型延迟。
 
-The fixture checks removal, recreation, duplicate names, stale observations
-and cold cache rebuilding. All seven phase-two cases passed. The three-button
-chain took 405 ms. Click to text took 52 ms, text to Enter took 44 ms, and
-Enter to the next action took 1385 ms with simulated loading.
+测试覆盖控件删除、重建、重名、快照过期和冷缓存重建。第二阶段 7 个用例全部通过。连续操作三个按钮耗时 405 毫秒。从单击到输入文字耗时 52 毫秒，从输入到回车耗时 44 毫秒，模拟加载时从回车到下一步耗时 1385 毫秒。
 
-## Full regression after bounded traversal
+## 限制遍历范围后的回归测试
 
-The walker now retains one pending sibling per level. The nested panel fixture
-checks duplicate rejection and compares paths and runtime IDs against full
-traversal for limits 1, 3 and 12. Warm lookup measured 7.63 ms median and
-8.48 ms P95. The full walk measured 233.43 ms median and 240.40 ms P95.
-No full-walk speedup was observed.
+遍历时每层只保留一个待访问的同级节点。嵌套面板测试检查了重名拒绝，并在节点上限为 1、3 和 12 时，将路径和运行时编号与完整遍历的结果比较。预热后查找中位数为 7.63 毫秒，P95 为 8.48 毫秒。完整遍历中位数为 233.43 毫秒，P95 为 240.40 毫秒，未观察到完整遍历提速。
 
-With local deepseek-r1:8b on 20 paired synthetic tasks, release 0.4.3 completed
-19 (one element_not_found) and the lab completed 20. Neither misclicked.
-Median times were 1576.5 and 1017 ms, with 40 and 20 model calls and 1760
-and 660 input tokens respectively. These compare whole workflows.
+使用本地 `deepseek-r1:8b` 对 20 组模拟任务进行配对测试。主包 0.4.3 完成 19 项，另一次返回 `element_not_found`，实验版完成 20 项。两者均未误点。全流程中位耗时分别为 1576.5 和 1017 毫秒，模型调用分别为 40 和 20 次，输入词元分别为 1760 和 660 个。
 
-The schema-aware OCR benchmark scored 32/48 at 20 ms median for both builds.
-Blind tasks scored 10/12 from reports and 12/12 with two image checks.
-Both direct and managed smoke suites passed including focus, input, MCP and
-Esc. Overlay capture flags passed. GPU dependencies were hash checked only.
+已知报告结构的 OCR 测试中，两个版本均命中 32/48，中位耗时均为 20 毫秒。盲测仅用报告完成 10/12，补看两次图片后完成 12/12。直接和托管模式均通过聚焦、输入、MCP、Esc 和覆盖层捕获设置测试。GPU 依赖仅核对了哈希。
 
-## Batched UIA properties
+## 批量读取 UIA 属性
 
-Ten alternating pairs on the same static fixture returned equal full reports.
-Median report construction took 253.57 ms with live reads and 226.82 ms
-with batched properties. Password status and action checks remain live.
-This comparison excludes OCR, model calls and application startup.
-The warm label lookup median was 7.76 ms. A null navigation result with
-S_OK is normal at the end of a branch and must not trigger a second query.
+同一静态页面交替测试 10 组，两种方式生成的完整报告一致。实时读取和批量读取的报告生成中位耗时分别为 253.57 和 226.82 毫秒。密码状态和动作条件仍实时核验。此项不含 OCR、模型调用和应用启动时间。
+
+预热后标签查找中位耗时为 7.76 毫秒。分支末尾的导航调用返回 `S_OK` 和空节点属于正常情况，无需再次查询。

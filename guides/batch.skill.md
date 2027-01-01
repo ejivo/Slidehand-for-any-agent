@@ -1,6 +1,6 @@
-# Batch execution
+# 批量执行
 
-For known, reversible UIA button sequences in one foreground window, send one batch. Verify each transition locally. For example:
+同一前台窗口内的 UIA 按钮操作若已知且可撤销，可合并为一个批次，在本地逐步核验。
 
 ```json
 {"steps":[
@@ -10,11 +10,11 @@ For known, reversible UIA button sequences in one foreground window, send one ba
 ]}
 ```
 
-Use exactly one expectation per invocation. `--expect-ready` requires another uniquely named button to become visible and enabled after the action. An already ready button fails before input. The next step, if any, must invoke that button in the same window. Conditional links are rejected. `--expect-name` checks a new name on the original button. The wait budget is 0 to 5000 ms, default 1500. Check `batch.verified` for confirmed step numbers. A failed step may already have changed the app. Never replay `outcome_unknown`. On cancellation stop all work.
+每次调用只能指定一个预期结果。`--expect-ready` 要求操作后另一个名称唯一的按钮变为可见且可用。若按钮事先已就绪，执行器会在输入前拒绝操作。若有下一步，必须在同一窗口调用该按钮，不能加条件。`--expect-name` 检查原按钮的新名称。等待范围为 0 至 5000 毫秒，默认 1500 毫秒。`batch.verified` 列出已确认的步骤编号。失败时应用可能已经发生变化，禁止重放 `outcome_unknown` 的操作。收到取消信号后停止全部工作。
 
-Use one `acu_batch` for a known sequence, including a single input step. The outer object uses `steps`. Each step is a CLI argument array of strings, including the window ID and coordinates. In contrast, the top-level `acu_snapshot.window` field is a number.
+已知步骤用一次 `acu_batch` 提交，单次输入也适用。外层对象使用 `steps`，每步都是命令行参数组成的字符串数组，窗口编号和坐标也要写成字符串。顶层 `acu_snapshot.window` 使用数字。
 
-Replace 123 and the sample labels with the observed target. For an authorized, reversible navigation action send the following arguments to `acu_batch`.
+将 123 和示例标签替换为当前观察到的目标。以下 `acu_batch` 参数适用于已获授权且可撤销的页面操作。
 
 ```json
 {"steps":[
@@ -24,11 +24,11 @@ Replace 123 and the sample labels with the observed target. For an authorized, r
 ]}
 ```
 
-For CLI use `batch --file steps.json` with just the array inside `steps`, or `batch --steps` with that array as one JSON string argument. Use the CLI for launch, file input, screenshot export and configuration. MCP batches reject file options.
+使用 `batch --file steps.json` 时，文件中只写 `steps` 对应的数组。使用 `batch --steps` 时，把数组序列化为一个 JSON 字符串参数。启动应用、文件输入、截图导出和配置均使用命令行。MCP 批次拒绝文件参数。
 
-- Use 1 to 24 steps within 60 seconds plus enforced input delays. Keep each MCP request or CLI batch document within 1 MiB.
-- [Same-field typing](./keyboard.skill.md), Enter in the same editor and verified next-button links skip fixed gaps. For navigation use `key --window 123 --key enter --expect-ready "Show details"` (default 5000 ms) and optionally invoke that button next. Otherwise wait for destination-specific text and reobserve. Unverified inputs use a 1 second fallback. To force a delay add `"--action-gap-ms","3000"` to the next input (1000 to 5000 ms).
-- Steps can observe, check text, send input or use controls. New observations replace prior IDs. Use a fresh ID for the first action. Start another batch when later steps depend on reading a new layout.
-- To make one step optional, add `"--if-text","Details","--if-wait-ms","500"` to that step with an explicit window. Wait is 0 to 5000 ms, default 0. A miss skips just that step. Never condition a key release. Use `expect-text` when all later steps depend on a label.
-- Read `batch.completed`, `batch.skipped` and `batch.final`. Only the last step returns its result. End with an explicit snapshot when you need `batch.final.state`. Reserve `--refresh-llm` and `--refresh-fast` for supported standalone input commands.
-- On failure inspect the 1-based `batch.step`, `batch.command` and `release_failed` when present. Earlier actions may have succeeded. The plugin tries to release keys newly held by the failed batch. [Observe before retrying](./recovery.skill.md).
+- 每批 1 至 24 步，限时 60 秒，强制输入间隔另计。每个 MCP 请求或命令行批次文件不超过 1 MiB。
+- [同一输入框续写](./keyboard.skill.md)、在同一编辑框按回车和操作已核验的下一按钮可跳过固定等待。跳转可用 `key --window 123 --key enter --expect-ready "Show details"`，默认等待 5000 毫秒，下一步可调用该按钮。否则等待目标页特有的文字并重新观察。未经核验的输入默认间隔 1 秒。需要延时可在下一步加 `"--action-gap-ms","3000"`，范围 1000 至 5000 毫秒，受配置下限约束。
+- 步骤可读取界面、检查文字、发送输入或操作控件。新快照会替换旧编号。第一步使用最新编号。后续操作依赖新布局时，先读取结果，再开新批次。
+- 可选步骤要明确指定窗口，并加 `"--if-text","Details","--if-wait-ms","500"`。等待范围 0 至 5000 毫秒，默认 0。未命中只跳过该步。松键不能附加条件。若余下步骤都依赖某个标签，用 `expect-text`。
+- 检查 `batch.completed`、`batch.skipped` 和 `batch.final`。只返回最后一步的结果。需要 `batch.final.state` 时以快照结束。仅在支持的独立输入命令中使用 `--refresh-llm` 和 `--refresh-fast`。
+- 失败时查看从 1 开始的 `batch.step`、`batch.command` 和可能出现的 `release_failed`。先前步骤可能已生效。插件会尝试释放本批次新按住的键。重试前重新观察。

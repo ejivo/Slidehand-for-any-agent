@@ -1,9 +1,6 @@
-# Windows validation
+# Windows 历史验证记录
 
-Use PowerShell 7 on an unlocked Windows x64 test desktop. Set
-`$env:SLIDEHAND_MAIN_ARCHIVE` to the absolute path of the original 0.4.3
-Windows x64 ZIP. Build the add-on before testing. Run the desktop tests
-one at a time. They open real windows and the soak test invokes real buttons.
+以下命令适用于 `lab-v0.1.1`。在已解锁的 Windows x64 测试桌面上使用 PowerShell 7。将 `$env:SLIDEHAND_MAIN_ARCHIVE` 设为原版 Windows x64 主包 0.4.3 的 ZIP 绝对路径。先构建扩展，再逐个运行桌面测试。测试会打开真实窗口，持续运行测试还会操作实际按钮。
 
 ```powershell
 .\build-native.ps1 -MainArchive $env:SLIDEHAND_MAIN_ARCHIVE
@@ -16,46 +13,26 @@ one at a time. They open real windows and the soak test invokes real buttons.
 .\tests\web.ps1 -Engine Edge
 ```
 
-## Measurements
+## 测量方法
 
-On the 107-node Windows Forms fixture, median batched report time was
-179.41 ms after skipping child lookups on direct native push buttons.
-The previous batched run measured 230.28 ms. The unbatched control in
-the final run measured 272.10 ms. Ten paired reports were equal.
-The optimization relies on plain buttons having no virtual children.
-Complex providers and unbatched action lookups still use the tree walker.
+在含 107 个节点的 Windows Forms 窗口上，跳过原生普通按钮的子节点查询后，批量生成报告的中位耗时为 179.41 毫秒。此前批量测试为 230.28 毫秒，最终对照组逐项读取为 272.10 毫秒。10 组配对报告均一致。此项优化仅适用于没有虚拟子节点的普通按钮。复杂控件和非批量动作查找仍遍历控件树。
 
-WinRT exact text and center matches against the original 0.4.3 build:
+下表比较 WinRT 在原版 0.4.3 和实验版中同时命中文字和中心坐标的次数。
 
-| Fixture | 0.4.3 | Lab |
+| 样本 | 0.4.3 | 实验版 |
 | --- | ---: | ---: |
-| Original 48 labels | 32 | 34 |
-| Small labels, low contrast | 12/32 | 17/32 |
-| Small labels, high contrast | 7/16 | 7/16 |
+| 原始 48 个标签 | 32 | 34 |
+| 低对比度小字 | 12/32 | 17/32 |
+| 高对比度小字 | 7/16 | 7/16 |
 
-The small suite uses 9, 11, 12 and 14 pixel fonts. These synthetic
-samples informed tuning and are not a held-out accuracy estimate.
+小字测试使用 9、11、12 和 14 像素的字体。这些合成样本参与了调优，不能用于估计独立测试集的准确率。
 
-The soak fixture alternates button names and checks every sequence number
-against a log written by the window. A full snapshot is requested every
-20 actions. Private bytes and handle counts cover the MCP process only.
+持续运行测试交替修改按钮名称，逐个核对窗口日志中的序号，每执行 20 次操作获取一份完整快照。专用内存和句柄数只统计 MCP 进程。
 
-Edge and VS Code use separate test profiles. WEB_SPARSE denotes a tree
-with four or fewer nodes. In that case the test requires text evidence
-from the actual page or editor. A successful OCR fallback does not count
-as successful UIA invocation. The Edge action test additionally requires
-the page to change after clicking the original label.
+Edge 和 VS Code 使用各自的测试配置。控件树节点不超过 4 个时标为 `WEB_SPARSE`，此时必须从实际页面或编辑器中读取文字作为证据。OCR 回退成功单独统计。Edge 操作测试还要求单击原标签后页面发生变化。
 
-## Observed results
+## 实测结果
 
-The final 300-action run took 301.924 seconds. The log contained exactly
-1 through 300, in order. MCP private bytes went from 12,767,232 to
-12,730,368 and handles from 260 to 261. The session directory was removed.
-This is a five-minute sample and does not establish multi-hour stability.
+最后一轮 300 次操作用时 301.924 秒，日志从 1 到 300 顺序完整。MCP 专用内存从 12,767,232 字节变为 12,730,368 字节，句柄从 260 个变为 261 个。会话目录已清理。样本约 5 分钟，无法推断数小时运行的稳定性。
 
-Edge and VS Code both returned Window, Pane and Control only, even at
-depth 60. Targeted OCR found LabOpen in both. Edge first-launch activation
-was intermittent. Reusing the test profile with `-ReuseFixture` allowed
-OCR lookup, but the real click returned input_blocked in both direct and
-`-Managed` modes. Neither native web invocation nor the delayed page
-update passed. No browser security setting was changed.
+遍历深度达到 60 时，Edge 和 VS Code 仍只返回 `Window`、`Pane` 和 `Control`。定向 OCR 在两者中均找到了 `LabOpen`。Edge 首次启动时偶发聚焦失败。使用 `-ReuseFixture` 复用测试配置后可以查到文字，但直接执行和 `-Managed` 托管模式下的实际点击都返回 `input_blocked`。网页原生调用和延迟更新均未通过。未修改浏览器安全设置。
