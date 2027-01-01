@@ -259,6 +259,51 @@ fn motion_readback() {
     );
 }
 
+// A late sample may repeat the last confirmed point. Do not write or advance
+// until the current point is visible again. A persistent mismatch is a takeover.
+fn settled(
+    prior: (i32, i32),
+    current: (i32, i32),
+    mut read: impl FnMut() -> R<(i32, i32)>,
+    mut wait: impl FnMut() -> R<()>,
+) -> R<()> {
+    for i in 0..=3 {
+        let point = read()?;
+        if point == current {
+            return Ok(());
+        }
+        if point != prior || i == 3 {
+            return err("cursor_moved");
+        }
+        wait()?;
+    }
+    unreachable!()
+}
+
+#[test]
+fn late_frame_requires_exact_recovery() {
+    let a = (8, 10);
+    let b = (10, 10);
+    let mut samples = [a, a, b].into_iter();
+    settled(a, b, || Ok(samples.next().unwrap()), || Ok(())).unwrap();
+    assert_eq!(
+        settled(a, b, || Ok(a), || Ok(())).unwrap_err().to_string(),
+        "cursor_moved"
+    );
+    assert_eq!(
+        settled(a, b, || Ok((9, 10)), || panic!())
+            .unwrap_err()
+            .to_string(),
+        "cursor_moved"
+    );
+    assert_eq!(
+        settled(a, b, || Ok(a), || err("user_cancelled"))
+            .unwrap_err()
+            .to_string(),
+        "user_cancelled"
+    );
+}
+
 // Advance at most one sample per tick even after a scheduling stall.
 pub(super) fn approach(p: (i32, i32), guard: impl Fn() -> R<()>) -> R<()> {
     let start = cursor()?;
@@ -270,7 +315,12 @@ pub(super) fn approach(p: (i32, i32), guard: impl Fn() -> R<()>) -> R<()> {
     let steps = motion_steps(dx.hypot(dy));
     let timer = MotionTimer::new();
     let mut fallback_error = None;
+    let mut prior = start;
     let mut previous = start;
+    let wait = || {
+        timer.sleep(Duration::from_millis(2));
+        guard()
+    };
     for i in 1..=steps {
         let tick = Instant::now();
         let t = ease(i as f64 / steps as f64);
@@ -280,9 +330,7 @@ pub(super) fn approach(p: (i32, i32), guard: impl Fn() -> R<()>) -> R<()> {
         );
         if next != previous {
             guard()?;
-            if cursor()? != previous {
-                return err("cursor_moved");
-            }
+            settled(prior, previous, cursor, wait)?;
             if let Err(e) = move_cursor(next, &mut fallback_error) {
                 if e.to_string() != "input_blocked" {
                     return Err(e);
@@ -297,6 +345,7 @@ pub(super) fn approach(p: (i32, i32), guard: impl Fn() -> R<()>) -> R<()> {
                 }
                 return Err(e);
             }
+            prior = previous;
             previous = next;
         }
         if i < steps {
@@ -304,10 +353,7 @@ pub(super) fn approach(p: (i32, i32), guard: impl Fn() -> R<()>) -> R<()> {
         }
     }
     guard()?;
-    if cursor()? != p {
-        return err("cursor_moved");
-    }
-    Ok(())
+    settled(prior, p, cursor, wait)
 }
 #[test]
 fn approach_has_bounded_steps() {
@@ -678,10 +724,11 @@ impl App {
             if self.owner_guard.is_some() {
                 let origin = cursor()?;
                 if let Err(e) = approach(p, &guard) {
-                    if e.to_string() == "input_blocked" && cursor()? == origin && !a.has("dry-run") {
+                    if e.to_string() == "input_blocked" && cursor()? == origin && !a.has("dry-run")
+                    {
                         guard()?;
                         valid()?;
-                        hit(id,p)?;
+                        hit(id, p)?;
                         return err("lab_declined_before_input");
                     }
                     return Err(e);
@@ -725,7 +772,9 @@ impl App {
                     ] {
                         if delta != 0 {
                             guard()?;
-                            if cursor()? != p { return err("cursor_moved"); }
+                            if cursor()? != p {
+                                return err("cursor_moved");
+                            }
                             mouse(flag, delta)?;
                         }
                     }
