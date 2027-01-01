@@ -69,14 +69,40 @@ fn write(p: &Path, v: &V) -> R<()> {
     Ok(())
 }
 fn lock(p: &Path) -> R<fs::File> {
+    lock_with_retry(p, 0)
+}
+fn lock_with_retry(p: &Path, retries: u8) -> R<fs::File> {
     let f = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
         .open(p)?;
-    f.try_lock().map_err(|_| "busy")?;
-    Ok(f)
+    for n in 0..=retries {
+        match f.try_lock() {
+            Ok(()) => return Ok(f),
+            Err(fs::TryLockError::WouldBlock) if n < retries => ms(2),
+            Err(fs::TryLockError::WouldBlock) => break,
+            Err(fs::TryLockError::Error(e)) => return Err(e.into()),
+        }
+    }
+    err("busy")
+}
+#[test]
+fn keyboard_contention_is_bounded() -> R<()> {
+    let path = env::current_exe()?.with_extension(format!("{}.lock", std::process::id()));
+    let owner = lock(&path)?;
+    assert_eq!(lock_with_retry(&path, 3).unwrap_err().to_string(), "busy");
+    let mut held = Some(owner);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            ms(1);
+            drop(held.take());
+        });
+        drop(lock_with_retry(&path, 50).unwrap());
+    });
+    fs::remove_file(path)?;
+    Ok(())
 }
 const PAUSE_MESSAGE: &str = "The user pressed physical Esc. Stop all work on this task now, including other tools. Do not retry or restart. Wait for a new user instruction.";
 fn error(e: &(dyn std::error::Error + 'static)) -> V {

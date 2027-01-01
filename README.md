@@ -1,4 +1,4 @@
-# Slidehand 底层加速计划 · Windows
+# Slidehand Lab 0.1.0 · Windows x64
 
 本分支独立研究 Windows 控件定位和本地执行。**实验功能不合并到主分支，也不随稳定版安装或更新。** 想参与测试的用户需单独下载实验包。
 
@@ -6,7 +6,25 @@
 
 [下载实验源码 ZIP](https://github.com/ejivo/Slidehand-for-any-agent/archive/refs/heads/experiment/windows-acceleration.zip) · [Windows 稳定版](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/v0.4.3)
 
-当前提供 Windows 实验源码和可复现基准，尚无独立安装包。源码沿用 0.4.3 基线版本号，请勿覆盖正式安装。
+0.1.0 是实验分支独立编号的首个 Windows 版本。上方源码 ZIP 需要编译。以下步骤适用于构建出的二进制包。
+
+## 安装和退出
+
+1. 用 `Get-FileHash` 核对两个 ZIP 与 `slidehand-lab-0.1.0-SHA256SUMS.txt` 的 SHA-256。把 `slidehand-lab-0.1.0-win-x64.zip` 解压到独立可写目录，运行 `.\cu.exe doctor` 和 `.\cu.exe gpu-probe`。
+2. 在宿主插件栏注册完整目录，让宿主加载附带的 Skill。仅支持 MCP 的宿主可将 `slidehand-lab` 配为 stdio 服务，命令使用本目录下 cu.exe 的绝对路径，参数为 `mcp`。不要同时启用两个版本的控制会话或共享 ACU_HOME。
+3. 默认使用 WinRT。仅在探测结果允许且用户同意占用显存后，将 `slidehand-lab-0.1.0-win-x64-gpu.zip` 解压到同一目录，运行 `.\cu.exe config set --gpu-ocr on` 自检。使用 `.\cu.exe config set --gpu-ocr off` 关闭。
+4. 在普通权限、已解锁的桌面运行。按 Esc 停止任务，暂停后等待用户重新授权。卸载前执行 `.\cu.exe session stop`，如配置过常驻宿主，按会话指南移除，再从插件栏卸载。默认状态保存在插件目录的 .acu-state 中。
+
+## 从源码构建
+
+构建要求见下方复现章节。若已有对应的 GPU 依赖，可用 `-GpuSource` 指向 site-packages。以下命令仅在构建机准备依赖，插件运行无需 Python。
+
+```powershell
+py -3.14 -m pip install --only-binary=:all: --no-deps --target .gpu-build/Lib/site-packages -r requirements-gpu.txt
+.\build-native.ps1
+```
+
+构建会检查 GPU 文件哈希、清单版本和 ZIP 内容。请同时保留主包、独显附属包及校验文件。
 
 ## 最新进展 · 本地连续操作与控件树
 

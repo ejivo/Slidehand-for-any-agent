@@ -110,7 +110,7 @@ impl EscapeWatch {
                     || (saved.exists() && read(&saved).is_ok_and(|v| v == session))
                 {
                     let _ = send(&json!({"jsonrpc":"2.0","method":"notifications/message",
-                        "params":{"level":"emergency","logger":"slidehand","data":{
+                        "params":{"level":"emergency","logger":"slidehand-lab","data":{
                             "code":"user_cancelled","source":"physical_esc","paused":true,
                             "retryable":false,"message":PAUSE_MESSAGE}}}));
                     break;
@@ -237,7 +237,7 @@ impl Connection {
                     None => return fail(-32602, "Missing protocolVersion"),
                 };
                 self.initialized = true;
-                json!({"protocolVersion":protocol,"capabilities":{"tools":{},"logging":{}},"serverInfo":{"name":"slidehand","version":env!("CARGO_PKG_VERSION")}})
+                json!({"protocolVersion":protocol,"capabilities":{"tools":{},"logging":{}},"serverInfo":{"name":"slidehand-lab","version":env!("CARGO_PKG_VERSION")}})
             }
             "ping" => json!({}),
             _ if !self.initialized => return fail(-32002, "Initialize first"),

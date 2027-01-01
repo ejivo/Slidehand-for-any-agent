@@ -300,7 +300,8 @@ fn coord(obs: &V, x: i32, y: i32) -> R<(i32, i32)> {
 }
 impl App {
     fn keyboard(&self, a: &Args, id: usize, guard: &impl Fn() -> R<()>) -> R<()> {
-        let _l = lock(&self.dir.join("keyboard.lock"))?;
+        // The overlay briefly holds this lock while checking expired keys.
+        let _l = lock_with_retry(&self.dir.join("keyboard.lock"), 3)?;
         let marker = |v| self.dir.join(format!("held-key-{v:03}"));
         guard()?;
         if a.cmd == "type" {

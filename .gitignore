@@ -1,4 +1,5 @@
 *.zip
+slidehand-lab-*-SHA256SUMS.txt
 *.zip.*.tmp
 *.exe
 *.dll
