@@ -276,7 +276,7 @@ impl App {
         match a.cmd.as_str() {
             "doctor" => {
                 return Ok(
-                    json!({"version":env!("CARGO_PKG_VERSION"),"runtime":"rust","overlay_exe":self.overlay().is_file(),"interactive_desktop":desktop::unlocked(),"on_demand_host":self.home.join("rust-task").exists()}),
+                    json!({"version":"0.4.3","lab_version":env!("CARGO_PKG_VERSION"),"runtime":"rust","overlay_exe":self.overlay().is_file(),"interactive_desktop":desktop::unlocked(),"on_demand_host":self.home.join("rust-task").exists()}),
                 )
             }
             "windows" | "apps" => return desktop::list(a.cmd == "apps"),

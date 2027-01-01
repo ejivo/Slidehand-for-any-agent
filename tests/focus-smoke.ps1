@@ -1,9 +1,8 @@
 param([switch]$Managed,[int]$Count=8,[string]$Candidate)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
-$version=(Get-Content -LiteralPath "$root/plugin.json" -Raw|ConvertFrom-Json).version
 $dir=Join-Path $root "native/target/focus-$([guid]::NewGuid().ToString('N'))"
-Expand-Archive -LiteralPath "$root/slidehand-lab-$version-win-x64.zip" -DestinationPath $dir
+& "$PSScriptRoot/addon.ps1" -Destination $dir
 $exe=Join-Path $dir 'cu.exe'
 if ($Candidate){Copy-Item -LiteralPath $Candidate -Destination $exe -Force}
 $previous=$env:ACU_HOME

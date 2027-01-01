@@ -1,10 +1,8 @@
 param([string]$Archive)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$version = (Get-Content "$root/plugin.json" -Raw | ConvertFrom-Json).version
-if (!$Archive) { $Archive = "$root/slidehand-lab-$version-win-x64.zip" }
 $dir = "$root/native/target/overlay-test-$([guid]::NewGuid().ToString('N'))"
-Expand-Archive -LiteralPath $Archive -DestinationPath $dir
+& "$PSScriptRoot/addon.ps1" -Destination $dir -Archive $Archive
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;

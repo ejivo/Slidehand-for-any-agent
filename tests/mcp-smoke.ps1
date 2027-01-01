@@ -1,10 +1,9 @@
 param([switch]$Managed,[switch]$Escape)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
-$version=(Get-Content -LiteralPath "$root/plugin.json" -Raw | ConvertFrom-Json).version
 $dir=Join-Path $root "native/target/mcp-$([guid]::NewGuid().ToString('N'))"
-Expand-Archive -LiteralPath "$root/slidehand-lab-$version-win-x64.zip" -DestinationPath $dir
-$server=(Get-Content -LiteralPath "$dir/mcp.json" -Raw | ConvertFrom-Json).mcpServers.'slidehand-lab'
+& "$PSScriptRoot/addon.ps1" -Destination $dir
+$server=(Get-Content -LiteralPath "$dir/mcp.json" -Raw | ConvertFrom-Json).mcpServers.'slidehand'
 $exe=Join-Path $dir $server.command
 $before=$env:ACU_HOME
 $env:ACU_HOME=Join-Path $dir '.acu-state'
@@ -34,8 +33,8 @@ function Open-AcuClient {
     $c=[Diagnostics.Process]::Start($info)
     $clients.Add($c)
     $intro=Send-AcuRequest $c initialize @{protocolVersion='2025-06-18';capabilities=@{};clientInfo=@{name='test';version='1'}}
-    if ($intro.serverInfo.version -ne $version){throw 'version mismatch'}
-    if ($intro.serverInfo.name -cne 'slidehand-lab'){throw 'MCP server name mismatch'}
+    if ($intro.serverInfo.version -ne '0.4.3' -or $intro.serverInfo.labVersion -ne '0.1.0'){throw 'version mismatch'}
+    if ($intro.serverInfo.name -cne 'slidehand'){throw 'MCP server name mismatch'}
     $c.StandardInput.WriteLine('{"jsonrpc":"2.0","method":"notifications/initialized"}')
     if ((Send-AcuRequest $c 'tools/list' @{}).tools.Count -ne 4){throw 'tools missing'}
     $c

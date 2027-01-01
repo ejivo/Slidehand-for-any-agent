@@ -2,11 +2,7 @@ param([string]$Archive, [string]$Candidate,[switch]$Managed,[switch]$Assist)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $base = Join-Path $root "native\target\qa-$([Guid]::NewGuid().ToString('N'))"
-if (!$Archive) {
-    $version = (Get-Content -LiteralPath "$root/plugin.json" -Raw | ConvertFrom-Json).version
-    $Archive = "$root\slidehand-lab-$version-win-x64.zip"
-}
-Expand-Archive -LiteralPath $Archive -DestinationPath $base
+& "$PSScriptRoot/addon.ps1" -Destination $base -Archive $Archive
 $previousAcuState = $env:ACU_HOME
 $env:ACU_HOME = Join-Path $base '.acu-state'
 $sessionDir = Join-Path $env:ACU_HOME 'rust-session'

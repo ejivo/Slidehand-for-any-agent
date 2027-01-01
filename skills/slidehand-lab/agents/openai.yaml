@@ -1,6 +1,0 @@
-interface:
-  display_name: "Slidehand Lab"
-  short_description: "Observe and operate local Windows desktop apps"
-  icon_small: "./assets/slidehand.png"
-  icon_large: "./assets/slidehand.png"
-  brand_color: "#339CFF"

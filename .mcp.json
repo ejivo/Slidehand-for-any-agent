@@ -1,9 +1,0 @@
-{
-  "mcpServers": {
-    "slidehand-lab": {
-      "type": "stdio",
-      "command": "${CLAUDE_PLUGIN_ROOT}/cu.exe",
-      "args": ["mcp"]
-    }
-  }
-}

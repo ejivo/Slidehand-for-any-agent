@@ -2,13 +2,9 @@ param([string]$Baseline, [string]$Candidate)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if (!$Baseline) { $Baseline = "$root/slidehand-0.4.1-win-x64.zip" }
-if (!$Candidate) {
-    $version = (Get-Content -LiteralPath "$root/plugin.json" -Raw | ConvertFrom-Json).version
-    $Candidate = "$root/slidehand-lab-$version-win-x64.zip"
-}
 $dir = "$root/native/target/ocr-test-$([guid]::NewGuid().ToString('N'))"
 Expand-Archive -LiteralPath $Baseline -DestinationPath "$dir/old"
-Expand-Archive -LiteralPath $Candidate -DestinationPath "$dir/new"
+& "$PSScriptRoot/addon.ps1" -Archive $Candidate -Destination "$dir/new"
 Add-Type -AssemblyName System.Drawing
 $before = $env:ACU_HOME
 try {
