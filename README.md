@@ -2,7 +2,7 @@
 
 # Slidehand
 
-**One hand for any agent.**
+**让每个智能体都能操作桌面。**
 
 Slidehand 由 **[@zxiu210](https://github.com/zxiu210)** 主导开发，[@ejivo](https://github.com/ejivo) 参与协作并发布了早期的 Windows 版本。
 

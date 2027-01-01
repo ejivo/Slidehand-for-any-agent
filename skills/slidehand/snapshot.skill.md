@@ -1,31 +1,33 @@
-# Observe a window
+# 读取窗口快照
 
-Use delta from the first snapshot when revisiting pages. Apply changes only to the matching base_id you retained, otherwise request a full snapshot. page.known and seen_next are structural hints across sessions. Verify current controls before acting even on a familiar page.
+可能返回旧页面时，从首次快照起启用 `delta`。仅当已保存对应的 `base_id` 时合并差异，否则请求完整快照。`page.known` 和 `seen_next` 仅提示跨会话的页面结构，即使页面熟悉，操作前也要核验当前控件。
 
-Use the actual ID from `acu_windows`. For MCP use a numeric ID, boolean flags and a string for `find` or `base_id`.
+使用 `acu_windows` 返回的实际窗口编号。MCP 中窗口编号用数字，开关用布尔值，`find` 和 `base_id` 用字符串。
 
 ```json
 {"window":123,"activate":true,"controls":true}
 ```
 
-A plain snapshot does not request a focus switch. Use `activate:true` when switching to a known window. The default is fast OCR. Set `controls:true` to include UI Automation nodes. See [controls](./controls.skill.md) for actions.
+普通快照不会主动切换焦点。切换到已知窗口时用 `activate:true`。默认使用快速 OCR，设置 `controls:true` 可同时获取 UIA 节点。操作方法见[控件指南](./controls.skill.md)。
 
-| CLI request | Purpose |
+| 命令行请求 | 用途 |
 |---|---|
-| `snapshot --window 123 --activate --fast --llm` | Focus and read a compact observation |
-| `snapshot --window 123` | Full view with accessible controls when available |
-| `state --window 123` | Request focus by default. Use `--no-activate` to suppress it |
-| `snapshot --window 123 --no-screenshot` | Inspect accessible controls only |
-| `snapshot --window 123 --save-screenshot PATH.png` | Export outside the session before cleanup |
+| `snapshot --window 123 --activate --fast --llm` | 聚焦并读取精简报告 |
+| `snapshot --window 123` | 获取完整视图，包含可读取的无障碍控件 |
+| `state --window 123` | 默认请求聚焦，可用 `--no-activate` 关闭 |
+| `snapshot --window 123 --no-screenshot` | 只检查无障碍控件 |
+| `snapshot --window 123 --save-screenshot PATH.png` | 在会话清理前将截图导出到会话目录之外 |
 
-In the compact state, `buttons` and `text` rows are `[label,x,y]`, `dialogs` rows are `[title,left,top,width,height]`. Use the top-left of the screenshot as the origin, in screenshot pixels. Pass the returned x and y directly.
+精简报告中，`buttons` 和 `text` 每行为 `[label,x,y]`，`dialogs` 每行为 `[title,left,top,width,height]`。以截图左上角为原点，单位为截图像素，直接使用返回的坐标。
 
-Use the current report if it answers the task. If evidence is missing, narrow the query or request controls. Treat `next` as a hint and `review_image` as a warning. Verify any uncertain target before input. For unresolved targets, unlabeled icons or visual comparisons, request `include_image: true` in MCP or `--include-image` in the CLI to get a fresh image when the report omits the path.
+当前报告足够时直接使用。证据不足时缩小查询范围或请求控件。`next` 是建议，`review_image` 是提醒。输入前核验不确定的目标。若目标仍不明确、图标无文字或需要视觉对比，报告又没有截图路径，可在 MCP 中传入 `include_image: true`，或在命令行加 `--include-image` 获取新图。
 
-Read `state.screenshot.path` at most once per observation. Track the window and `observation_id`, since the same file path can hold a new frame. After a timeout, check current state before retrying any action. Export only when needed.
+每次观察最多读取一次 `state.screenshot.path`。同一路径可能写入新画面，需同时跟踪窗口和 `observation_id`。超时后先核实当前状态再决定是否重试，仅在必要时导出。
 
-With `find` and `controls: true`, a unique OCR and control match returns the control row once. Use `matched_control` with the current observation ID when the control supports the action.
+同时使用 `find` 和 `controls: true` 时，若 OCR 文字与控件唯一匹配，结果只返回一次控件行。控件支持目标操作时，配合当前快照编号使用 `matched_control`。
 
-## Deltas
+## 合并差异
 
-Start with `{"window":123,"delta":true}`. On later calls add `"base_id":"PREVIOUS_ID"` or use `snapshot --window 123 --fast --delta --base-id PREVIOUS_ID`. Keep one baseline per window and query. Reset on `baseline:true`. If `base_id` matches, remove each row in `removed` once before adding returned rows. Always store the newest `observation_id`. A false `rows_changed` covers only the reported rows. Reobserve the full view on a mismatch. See [OCR](./ocr.skill.md) for `local_ocr`.
+首次使用 `{"window":123,"delta":true}`。后续加 `"base_id":"PREVIOUS_ID"` 或使用 `snapshot --window 123 --fast --delta --base-id PREVIOUS_ID`。按窗口和查询分别保存基线，收到 `baseline:true` 时重置。
+
+若 `base_id` 一致，先将 `removed` 中的每一行各移除一次，再添加返回的行。始终保存最新的 `observation_id`。`rows_changed` 为假仅表示报告中的行未变。基线不匹配时重新获取完整视图。`local_ocr` 用法见 [OCR 指南](./ocr.skill.md)。

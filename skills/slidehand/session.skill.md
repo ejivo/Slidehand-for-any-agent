@@ -1,28 +1,28 @@
-# Sessions on Windows
+# Windows 会话管理
 
-Esc pauses the task across restarts. Stop all work immediately and wait for the user. Only after the user explicitly requests new or continued desktop work, check status. If paused, use `acu_session` with `{"action":"resume"}` or CLI `session resume`, then start a fresh session and observe again. Never replay a cancelled batch.
+按 Esc 后，即使重启也保持暂停。立即停止全部工作并等待用户。仅在用户明确要求开始或继续桌面操作时检查状态。若仍暂停，调用 `acu_session` 并传入 `{"action":"resume"}`，或执行 `session resume`。随后启动新会话并重新观察。禁止重放已取消的批次。
 
-Only on user request, run `cu.exe config set --capture-overlay on` before starting a session to allow the overlay in external display recordings. Use `off` to restore the default. This persistent preference may affect screenshots too. Slidehand does not start or stop an external recorder.
+仅在用户要求时，于启动会话前运行 `cu.exe config set --capture-overlay on`，让外部录屏包含覆盖层。设为 `off` 恢复默认值。此偏好长期保存，也可能影响截图。Slidehand 不会启停外部录屏程序。
 
-Resolve the plugin root two directories above this file. Register the complete plugin in the host's plugin panel and let it load the bundled skill. See the [README](../../README.md) for setup and permissions.
+插件根目录位于本文件上两级。先在宿主的插件栏注册完整插件，再由宿主加载内置技能。安装和权限设置见[说明文档](../../README.md)。
 
-Run `cu.ps1 doctor` from interactive PowerShell. During setup check `cu.exe gpu-probe` and follow [OCR setup](./ocr.skill.md) before enabling any optional GPU components.
+在交互式 PowerShell 中执行 `cu.ps1 doctor`。安装时运行 `cu.exe gpu-probe`，启用可选显卡组件前先阅读 [OCR 设置](./ocr.skill.md)。
 
-## MCP
+## MCP 接入
 
-The bundled server runs `cu.exe mcp` over stdio. Use the host's registered tools. Each tool result contains JSON text in `content[0].text`. Check `isError`, then the decoded `ok` and `error.code`.
+内置服务通过标准输入输出运行 `cu.exe mcp`。使用宿主已注册的工具。每个结果的 `content[0].text` 包含 JSON 文本。先检查 `isError`，再检查解析后的 `ok` 和 `error.code`。
 
-1. Call `acu_session` with `{"action":"start"}` when desktop control is needed. Reuse that connection for the task. Use `{"action":"status"}` for diagnostics.
-2. Call `acu_windows` with `{}`. Match the app and title and verify the window ID. Choose one unambiguous window.
-3. Observe with `acu_snapshot`, then use `acu_batch` even for a single input step.
-4. Call `acu_session` with `{"action":"stop"}` for the session you started. Never stop another client's session after `session_in_use`.
+1. 需要操作桌面时，调用 `acu_session` 并传入 `{"action":"start"}`，整个任务复用该连接。诊断时使用 `{"action":"status"}`。
+2. 用 `{}` 调用 `acu_windows`，核对应用、标题和窗口编号，选定唯一目标。
+3. 先用 `acu_snapshot` 观察，再用 `acu_batch` 操作，即使只有一步输入也一样。
+4. 调用 `acu_session` 并传入 `{"action":"stop"}` 关闭自己启动的会话。收到 `session_in_use` 时不得停止其他客户端的会话。
 
-## CLI
+## 命令行接入
 
-Use the absolute path to `cu.ps1` for CLI examples in these guides. Use one lifecycle for the whole task. Do not start a second CLI session when MCP already owns one.
+使用 `cu.ps1` 的绝对路径执行指南中的命令。整个任务复用一个会话。若 MCP 已占用会话，不要另开命令行会话。
 
-For short-lived shells, run `cu.ps1 host provision` once from interactive PowerShell and after moving or upgrading. Check `host status` for `task_valid`. For a managed MCP session, run `host start` before MCP start. Direct MCP needs no scheduled task.
+若宿主每次命令结束后都会退出，请先在交互式 PowerShell 中执行一次 `cu.ps1 host provision`，移动或升级后重新执行。用 `host status` 检查 `task_valid`。使用托管模式时，在启动 MCP 前运行 `host start`。直接启动 MCP 无需计划任务。
 
-- Run `session start --agent-managed`, optionally with `--agent-name NAME`. Check `session status`. Use `apps` or `windows` to locate the target. Run `session stop` when finished or on failure.
-- Launch an authorized app or document with `launch --path PATH`. For an EXE use one `--arg=VALUE` per argument. Refresh the window list after launch.
-- Inspect preferences with `config show`. For requested changes use `config set --edge-glow on|off` or `config set --cursor-icon PATH` for a PNG. `default` restores the built-in icon. System cursor replacement defaults to off. Change `--replace-system-cursor` only on explicit request.
+- 运行 `session start --agent-managed`，可加 `--agent-name NAME`。用 `session status` 检查状态，再用 `apps` 或 `windows` 定位目标。完成或失败时运行 `session stop`。
+- 用 `launch --path PATH` 打开已获授权的应用或文档。启动 EXE 时，每个参数分别传入 `--arg=VALUE`。启动后刷新窗口列表。
+- 用 `config show` 查看偏好。按用户要求使用 `config set --edge-glow on|off` 设置边框，或用 `config set --cursor-icon PATH` 指定 PNG 光标。`default` 恢复内置图标。默认不替换系统光标，仅在用户明确要求时更改 `--replace-system-cursor`。

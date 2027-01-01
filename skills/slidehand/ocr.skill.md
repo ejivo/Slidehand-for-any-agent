@@ -1,29 +1,33 @@
-# OCR on Windows
+# Windows 文字识别
 
-## Start recognition
+## 启动识别
 
-Windows OCR (WinRT) runs locally with the first screenshot. The optional DirectML engine is separate from regional OCR. Standard recognition needs no GPU setup.
+首次截图时，Windows OCR（WinRT）会在本地运行。常规识别无需配置显卡。可选的 DirectML 引擎与局部识别互相独立。
 
-After starting a session, replace 123 with the live window ID. Call `acu_snapshot` with the following arguments.
+启动会话后，将 123 替换为实际窗口编号，再用以下参数调用 `acu_snapshot`。
 
 ```json
 {"window":123,"activate":true,"find":"Save"}
 ```
 
-For CLI run `snapshot --window 123 --activate --fast --find "Save"`. Omit `find` in MCP or use `--fast --llm` in the CLI for a compact overview. A query matches substrings before truncation. Set `"controls":true` in MCP or omit `--fast` in the CLI to include accessible controls.
+命令行使用 `snapshot --window 123 --activate --fast --find "Save"`。需要精简概览时，在 MCP 中省略 `find`，或在命令行使用 `--fast --llm`。查询会在截断前匹配子串。需要无障碍控件时，在 MCP 中设置 `"controls":true`，或在命令行省略 `--fast`。
 
-## Optional GPU comparison
+## 可选的 GPU 交叉核验
 
-Run `cu.exe gpu-probe` at setup. Ask about the optional GPU archive only when `ask_user` is true. Explain local VRAM use and first-load time. Enable only with explicit consent. Read the version from `plugin.json`. Extract `slidehand-<version>-win-x64-gpu.zip` beside `cu.exe` as described in the [README](../../README.md). Skip the legacy `python-gpu` archive. If the matching archive is unavailable, keep WinRT. Otherwise verify `gpu/onnxruntime.dll` and run `cu.exe config set --gpu-ocr on` for the self-test. Use `off` if declined or `ask` to reset. With GPU enabled, `--find`, `expect-text`, `click-label` and `snapshot --compare` request cross-checking. Inspect `both`, `winrt`, `directml` or `conflict` evidence. For offline diagnosis run `cu.exe analyze --file image.png --compare --repeat 5`.
+安装时运行 `cu.exe gpu-probe`。仅当 `ask_user` 为真时询问用户是否使用显卡附属包，说明显存占用和首次加载耗时，得到明确同意后才启用。
 
-## Local updates
+1. 从 `plugin.json` 读取版本号，按[安装说明](../../README.md)将同版 `slidehand-<version>-win-x64-gpu.zip` 解压到 `cu.exe` 所在目录。跳过旧版 `python-gpu` 包。缺少匹配版本时继续使用 WinRT。
+2. 确认 `gpu/onnxruntime.dll` 存在，执行 `cu.exe config set --gpu-ocr on` 自检。用户拒绝时设为 `off`，恢复询问时设为 `ask`。
+3. 启用后，`--find`、`expect-text`、`click-label` 和 `snapshot --compare` 会请求交叉核验。检查识别来源 `both`、`winrt`、`directml` 或冲突标记 `conflict`。离线诊断用 `cu.exe analyze --file image.png --compare --repeat 5`。
 
-Regional OCR requires the separate running host. Provision once, then use `cu.ps1 host start` before MCP start, or use a provisioned CLI session. Direct MCP can return deltas but cannot reuse a cropped frame. Request `{"window":123,"delta":true,"local_ocr":true}` or `snapshot --window 123 --fast --delta --local-ocr`.
+## 局部识别
 
-`partial:true` indicates a regional scan. Large changes and label queries use full recognition. For ambiguous, partial or low-contrast results inspect a fresh full screenshot or accessible controls before acting.
+局部识别需要独立运行的托管进程。注册一次后，在启动 MCP 前执行 `cu.ps1 host start`，也可使用已注册托管任务的命令行会话。直接启动的 MCP 能返回差异，但无法复用局部画面。请求使用 `{"window":123,"delta":true,"local_ocr":true}` 或 `snapshot --window 123 --fast --delta --local-ocr`。
 
-## Exact labels
+`partial:true` 表示仅扫描了部分区域。大范围变化和标签查询使用完整识别。遇到歧义、局部结果或低对比度时，操作前先查看最新完整截图或无障碍控件。
 
-- `expect-text --window 123 --text "Save" --wait-ms 1500` waits for a full line, ignoring case and extra whitespace. Wait range is 0 to 5000 ms.
-- `click-label --window 123 --text "Save" --dry-run` previews one unique button. Remove `--dry-run` only for an authorized, reversible action. It checks position twice at least 60 ms apart. Verify the result with a fresh observation or `expect-text`.
-- Preview applies only to that label step. Never rely on OCR alone for payment, sending or deletion. Stop on ambiguity, conflicting readings or movement.
+## 精确匹配标签
+
+- `expect-text --window 123 --text "Save" --wait-ms 1500` 等待完整行出现，忽略大小写和多余空白。等待范围为 0 至 5000 毫秒。
+- `click-label --window 123 --text "Save" --dry-run` 预览唯一匹配的按钮。只有已获授权且可撤销的操作才能移除 `--dry-run`。执行器间隔至少 60 毫秒核验两次位置。用新快照或 `expect-text` 核实结果。
+- 预览仅对当前标签步骤生效。付款、发送或删除时禁止仅凭 OCR 操作。存在歧义、读数冲突或目标移动时停止。
