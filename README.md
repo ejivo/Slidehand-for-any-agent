@@ -13,7 +13,7 @@ Slidehand 由 **[@zxiu210](https://github.com/zxiu210)** 主导开发，[@ejivo]
 >
 > 游戏厂商可能将此类行为认定为违规，并限制或永久封禁账号。用户须自行承担由此造成的账号处罚及其他损失。在适用法律允许的范围内，Slidehand 开发者和维护者对此不承担责任。
 
-[选择发行包](#042-发行包) · [Windows 快速上手](#windows-快速上手) · [macOS 快速上手](#macos-快速上手) · [双端对比](#windows-与-macos-对比) · [接入 Agent](#接入-agent) · [数据和控制权](#数据和控制权)
+[选择发行包](#发行包) · [Slidehand Lab](#slidehand-lab) · [Windows 快速上手](#windows-快速上手) · [macOS 快速上手](#macos-快速上手) · [双端对比](#windows-与-macos-对比) · [接入 Agent](#接入-agent) · [数据和控制权](#数据和控制权)
 
 ## 第一次试用
 
@@ -46,6 +46,14 @@ Windows 0.4.4 默认给连续动作留出 1 秒，同一输入框可连续键入
 | `slidehand-0.4.2-macos-source.zip` | macOS 13 及以上版本，在 Mac 上编译，使用系统 Vision |
 
 [Windows 操作手册](docs/windows.md) · [在 Mac 上编译和授权](macos/README.md) · [升级说明](docs/releases/0.4.4.md)
+
+## Slidehand Lab
+
+Slidehand Lab 是 Windows 上可选的浏览器加速扩展。它能直接读取已打开的 Edge 网页，点击按钮或链接后核验结果。只需查阅信息时，也可以在后台读取未最小化的窗口，不打断你在前台的操作。
+
+Lab 0.2.0 需单独下载，配合 Windows x64 主包 0.4.4 或更高兼容版本及 PowerShell 7.4 以上版本使用。目前通过命令行接入，暂不支持 MCP 已占用的会话。
+
+[了解实验分支](https://github.com/ejivo/Slidehand-for-any-agent/tree/experiment/windows-acceleration) · [下载 Lab 0.2.0](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/lab-v0.2.0) · [中文接入指南](https://github.com/ejivo/Slidehand-for-any-agent/blob/experiment/windows-acceleration/guides/package-web.md)
 
 ## 先试一次本地识别
 
