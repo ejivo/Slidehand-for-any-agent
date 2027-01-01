@@ -551,7 +551,7 @@ impl App {
                     return Ok(plan);
                 }
                 self.compat_input(&plan["pointer"])?;
-                self.mark_action()?;
+                self.mark_pointer(a, id, Some(p))?;
                 Ok(json!({"action":cmd,"window":id,"method":"desktop-input"}))
             };
             if self.end.is_some() && a.get("input") == Some("desktop") {
@@ -632,7 +632,7 @@ impl App {
                 }
             }
         }
-        let editor = if a.plain_typing() {
+        let editor = if a.editor_step() {
             access::focused_editor(id).ok()
         } else {
             None
@@ -646,13 +646,26 @@ impl App {
                 if let Some(check) = &focus {
                     check()?;
                 }
+                if let Some(expected) = &self.continuing_editor {
+                    if access::focused_editor(id)? != *expected {
+                        return err("focus_changed");
+                    }
+                }
                 Ok(())
             })?
         }
-        if let Some(editor) = editor {
-            self.mark_typing(editor)?;
+        let editor = if cmd == "key"
+            && a.get("key")
+                .is_some_and(|k| k.eq_ignore_ascii_case("ctrl+l"))
+        {
+            access::focused_editor(id).ok()
         } else {
-            self.mark_action()?;
+            editor
+        };
+        if let Some(editor) = editor.filter(|_| !a.submit_key()) {
+            self.mark_editor(editor)?;
+        } else {
+            self.mark_pointer(a, id, point)?;
         }
         let mut result = json!({"action":cmd,"window":id,"method":method});
         if self.end.is_none()

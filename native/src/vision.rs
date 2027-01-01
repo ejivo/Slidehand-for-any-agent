@@ -1130,6 +1130,27 @@ fn compact_report(a: &Args) -> bool {
     a.has("llm") || a.has("delta") || a.get("find").is_some()
 }
 
+#[test]
+fn compact_controls_preserve_values_and_focus() {
+    let state = json!({"uia":{"elements":[
+        {"index":1,"control_type":"Pane","name":""},
+        {"index":2,"control_type":"Control","name":"","value":"visible","is_password":false},
+        {"index":3,"control_type":"Text","name":"","focused":true},
+        {"index":4,"control_type":"Edit","name":""}
+    ]}});
+    let mut args = Args::default();
+    args.v.insert("llm".into(), "true".into());
+    let result = view(state, &args);
+    assert_eq!(
+        result["controls"],
+        json!([
+            [2, "Control", "", "", "visible"],
+            [3, "Text", "", "focused"],
+            [4, "Edit", ""]
+        ])
+    );
+}
+
 fn view(mut s: V, a: &Args) -> V {
     let query = control_label(a.get("find").unwrap_or(""));
     if compact_report(a) {
@@ -1166,6 +1187,17 @@ fn view(mut s: V, a: &Args) -> V {
                     .as_str()
                     .unwrap_or("");
                 let alt = p["alternative"].as_str().unwrap_or("");
+                if controls
+                    && t.trim().is_empty()
+                    && p["focused"] != true
+                    && p["value"].as_str().unwrap_or("").is_empty()
+                    && matches!(
+                        p["control_type"].as_str(),
+                        Some("Pane" | "Text" | "Window" | "Control")
+                    )
+                {
+                    continue;
+                }
                 if !query.is_empty()
                     && !control_label(t).contains(&query)
                     && !control_label(alt).contains(&query)

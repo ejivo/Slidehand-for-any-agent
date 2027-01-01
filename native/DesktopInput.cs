@@ -148,7 +148,14 @@ public static class AcuDesktopInput
                     }
                 }
                 if (!batchLockHeld)
-                    File.WriteAllText(stamp, Stopwatch.GetTimestamp().ToString(System.Globalization.CultureInfo.InvariantCulture));
+                {
+                    long tick = Stopwatch.GetTimestamp();
+                    File.WriteAllText(stamp, tick.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    if (action == "click" && down == 2 && count == 1)
+                        File.WriteAllText(Path.Combine(sessionDirectory, "last-click"),
+                            String.Format(System.Globalization.CultureInfo.InvariantCulture,
+                                "[{0},{1},{2},{3}]", tick, windowId, x, y));
+                }
             }
         }
         finally { SetThreadDpiAwarenessContext(previousDpi); }

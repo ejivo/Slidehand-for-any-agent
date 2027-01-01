@@ -17,6 +17,8 @@ impl ChangeWatch {
             if matches!(
                 event,
                 EVENT_OBJECT_SHOW
+                    | EVENT_OBJECT_DESTROY
+                    | EVENT_OBJECT_LOCATIONCHANGE
                     | EVENT_OBJECT_HIDE
                     | EVENT_OBJECT_NAMECHANGE
                     | EVENT_OBJECT_VALUECHANGE
@@ -32,7 +34,7 @@ impl ChangeWatch {
         } else {
             unsafe {
                 SetWinEventHook(
-                    EVENT_OBJECT_SHOW,
+                    EVENT_OBJECT_DESTROY,
                     EVENT_OBJECT_VALUECHANGE,
                     null_mut(),
                     Some(notify),
@@ -44,9 +46,25 @@ impl ChangeWatch {
         })
     }
     pub fn wait(&self, limit: Duration) {
+        let start = Instant::now();
+        if self.wait_change(limit) {
+            sleep(
+                limit
+                    .saturating_sub(start.elapsed())
+                    .min(Duration::from_millis(16)),
+            );
+        }
+    }
+    pub fn wait_change(&self, limit: Duration) -> bool {
         let until = Instant::now() + limit.min(Duration::from_millis(100));
         while Instant::now() < until {
-            let remain = until.saturating_duration_since(Instant::now()).as_millis() as u32;
+            if DIRTY.with(|v| v.replace(false)) {
+                return true;
+            }
+            let remain = until
+                .saturating_duration_since(Instant::now())
+                .as_millis()
+                .max(1) as u32;
             if remain == 0 {
                 break;
             }
@@ -63,8 +81,7 @@ impl ChangeWatch {
                     DispatchMessageW(&msg);
                 }
                 if DIRTY.with(|v| v.replace(false)) {
-                    ms(remain.min(16).into());
-                    break;
+                    return true;
                 }
                 if MsgWaitForMultipleObjectsEx(0, null(), remain, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
                     != WAIT_OBJECT_0
@@ -73,6 +90,7 @@ impl ChangeWatch {
                 }
             }
         }
+        false
     }
 }
 impl Drop for ChangeWatch {

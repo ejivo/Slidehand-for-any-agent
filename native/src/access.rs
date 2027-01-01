@@ -8,12 +8,15 @@ use windows::{
 };
 type Element = IUIAutomationElement;
 struct ButtonCache {
+    changes: Option<changes::Tracker>,
     window: usize,
     stamp: String,
     elements: HashMap<i32, Element>,
 }
 #[path = "button.rs"]
 mod button;
+#[path = "changes.rs"]
+mod changes;
 #[cfg(test)]
 #[path = "uia_lab.rs"]
 mod uia_lab;
@@ -27,16 +30,19 @@ pub fn close() {
     TARGET.with(|s| drop(s.take()));
     API.with(|s| drop(s.take()));
 }
+fn automation() -> R<IUIAutomation> {
+    API.with(|slot| unsafe {
+        if let Some(api) = slot.borrow().as_ref() {
+            return Ok(api.clone());
+        }
+        let api: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+        slot.replace(Some(api.clone()));
+        Ok(api)
+    })
+}
 fn root(id: usize) -> R<(IUIAutomation, Element)> {
     unsafe {
-        let api = API.with(|slot| -> R<IUIAutomation> {
-            if let Some(api) = slot.borrow().as_ref() {
-                return Ok(api.clone());
-            }
-            let api: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
-            slot.replace(Some(api.clone()));
-            Ok(api)
-        })?;
+        let api = automation()?;
         let root = api.ElementFromHandle(windows::Win32::Foundation::HWND(id as HWND))?;
         Ok((api, root))
     }
@@ -65,6 +71,26 @@ fn identity(e: &Element) -> R<Vec<i32>> {
     }
 }
 fn walk(id: usize, depth: u64, limit: usize, raw: bool) -> R<Vec<(Element, Vec<i32>)>> {
+    walk_with(id, depth, limit, raw, None)
+}
+fn retry_navigation(
+    error: windows::core::Error,
+    live: impl FnOnce() -> windows::core::Result<Element>,
+) -> windows::core::Result<Element> {
+    // windows-rs represents a successful call with a null element as Err(S_OK).
+    if error.code().is_ok() {
+        Err(error)
+    } else {
+        live()
+    }
+}
+fn walk_with(
+    id: usize,
+    depth: u64,
+    limit: usize,
+    raw: bool,
+    request: Option<&IUIAutomationCacheRequest>,
+) -> R<Vec<(Element, Vec<i32>)>> {
     let (api, root) = root(id)?;
     unsafe {
         let walker = if raw {
@@ -72,25 +98,44 @@ fn walk(id: usize, depth: u64, limit: usize, raw: bool) -> R<Vec<(Element, Vec<i
         } else {
             api.ControlViewWalker()?
         };
-        let mut todo = vec![(root, 0, vec![])];
+        let mut todo = vec![(root, Vec::<i32>::new())];
         let mut out = vec![];
-        while let Some((e, d, path)) = todo.pop() {
+        while let Some((e, path)) = todo.pop() {
             if out.len() >= limit {
                 break;
             }
-            if d < depth {
-                let mut children = vec![];
-                let mut next = walker.GetFirstChildElement(&e);
-                while let Ok(child) = next {
-                    if children.len() + out.len() >= limit {
-                        break;
+            // Keep at most one pending sibling per level on wide, truncated trees.
+            if out.len() + 1 < limit {
+                if !path.is_empty() {
+                    let next = match request {
+                        Some(r) => walker
+                            .GetNextSiblingElementBuildCache(&e, r)
+                            .or_else(|error| {
+                                retry_navigation(error, || walker.GetNextSiblingElement(&e))
+                            }),
+                        None => walker.GetNextSiblingElement(&e),
+                    };
+                    if let Ok(next) = next {
+                        let mut sibling = path.clone();
+                        *sibling.last_mut().unwrap() += 1;
+                        todo.push((next, sibling));
                     }
-                    let mut sub = path.clone();
-                    sub.push(children.len() as i32);
-                    next = walker.GetNextSiblingElement(&child);
-                    children.push((child, d + 1, sub))
                 }
-                todo.extend(children.into_iter().rev())
+                if path.len() < depth as usize {
+                    let child = match request {
+                        Some(r) => walker
+                            .GetFirstChildElementBuildCache(&e, r)
+                            .or_else(|error| {
+                                retry_navigation(error, || walker.GetFirstChildElement(&e))
+                            }),
+                        None => walker.GetFirstChildElement(&e),
+                    };
+                    if let Ok(child) = child {
+                        let mut sub = path.clone();
+                        sub.push(0);
+                        todo.push((child, sub));
+                    }
+                }
             }
             out.push((e, path))
         }
@@ -108,6 +153,8 @@ fn walk(id: usize, depth: u64, limit: usize, raw: bool) -> R<Vec<(Element, Vec<i
                 Some(child),
                 (&mut children as *mut Vec<usize>) as LPARAM,
             );
+            let mut seen: std::collections::HashSet<_> =
+                out.iter().filter_map(|(e, _)| identity(e).ok()).collect();
             for handle in children {
                 if out.len() >= limit {
                     break;
@@ -118,10 +165,7 @@ fn walk(id: usize, depth: u64, limit: usize, raw: bool) -> R<Vec<(Element, Vec<i
                     let Ok(identity_key) = identity(&node) else {
                         continue;
                     };
-                    if !out
-                        .iter()
-                        .any(|(e, _)| identity(e).ok().as_ref() == Some(&identity_key))
-                    {
+                    if seen.insert(identity_key) {
                         out.push((node, vec![-1, handle as i32]));
                     }
                 }
@@ -131,6 +175,9 @@ fn walk(id: usize, depth: u64, limit: usize, raw: bool) -> R<Vec<(Element, Vec<i
     }
 }
 pub fn tree(id: usize, a: &Args, cfg: &V, stamp: &str) -> R<V> {
+    read_tree(id, a, cfg, stamp, a.get("find").is_none())
+}
+fn read_tree(id: usize, a: &Args, cfg: &V, stamp: &str, batch: bool) -> R<V> {
     let mut buttons = HashMap::new();
     let max = a.limit(
         "max-nodes",
@@ -139,7 +186,26 @@ pub fn tree(id: usize, a: &Args, cfg: &V, stamp: &str) -> R<V> {
     )? as usize;
     let depth = a.limit("max-depth", cfg["uia_max_depth"].as_u64().unwrap_or(10), 60)?;
     let mut items = vec![];
-    let mut nodes = walk(id, depth, max, false)?;
+    let request = batch
+        .then(|| -> R<_> {
+            unsafe {
+                let r = automation()?.CreateCacheRequest()?;
+                r.SetTreeScope(TreeScope_Element)?;
+                for prop in [
+                    UIA_NamePropertyId,
+                    UIA_ControlTypePropertyId,
+                    UIA_BoundingRectanglePropertyId,
+                    UIA_IsEnabledPropertyId,
+                    UIA_HasKeyboardFocusPropertyId,
+                    UIA_IsOffscreenPropertyId,
+                ] {
+                    r.AddProperty(prop)?;
+                }
+                Ok(r)
+            }
+        })
+        .and_then(Result::ok);
+    let mut nodes = walk_with(id, depth, max, false, request.as_ref())?;
     let mut raw = false;
     if nodes.len() <= 4 && depth > 0 && nodes.len() < max {
         if let Ok(fallback) = walk(id, depth, max, true) {
@@ -150,24 +216,44 @@ pub fn tree(id: usize, a: &Args, cfg: &V, stamp: &str) -> R<V> {
         }
     }
     let truncated = nodes.len() >= max;
+    let count = nodes.len();
+    let mut complete = !raw && depth >= 2 && nodes.iter().all(|(_, p)| p.len() < depth as usize);
     let query = a.get("find").map(vision::control_label);
+    let tracker = (query.is_none() && !truncated && nodes.len() <= 400)
+        .then(|| changes::Tracker::start(id))
+        .flatten();
     for (i, (e, mut path)) in nodes.into_iter().enumerate() {
         if raw && path.first() != Some(&-1) {
             path.insert(0, -2);
         }
         unsafe {
-            let name = e.CurrentName().unwrap_or_default().to_string();
+            let cached = request.is_some() && !raw && !path.is_empty() && path[0] >= 0;
+            macro_rules! property {
+                ($cached:ident, $live:ident) => {
+                    if cached {
+                        e.$cached().or_else(|_| e.$live())
+                    } else {
+                        e.$live()
+                    }
+                };
+            }
+            let name = property!(CachedName, CurrentName)
+                .unwrap_or_default()
+                .to_string();
             if query
                 .as_ref()
                 .is_some_and(|query| !vision::control_label(&name).contains(query))
             {
                 continue;
             }
-            let Ok(r) = e.CurrentBoundingRectangle() else {
+            let Ok(r) = (property!(CachedBoundingRectangle, CurrentBoundingRectangle)) else {
                 continue;
             };
             let password = e.CurrentIsPassword().map(|x| x.as_bool()).unwrap_or(true);
-            let role = match e.CurrentControlType().map(|v| v.0).unwrap_or_default() {
+            let kind = property!(CachedControlType, CurrentControlType)
+                .map(|v| v.0)
+                .unwrap_or_default();
+            let role = match kind {
                 50000 => "Button",
                 50002 => "CheckBox",
                 50003 => "ComboBox",
@@ -185,8 +271,23 @@ pub fn tree(id: usize, a: &Args, cfg: &V, stamp: &str) -> R<V> {
                 50033 => "Pane",
                 _ => "Control",
             };
-            let mut item = json!({"index":i,"path":path,"runtime_id":identity(&e).ok(),"name":name,"control_type":role,"is_password":password,"rect":[r.left,r.top,r.right-r.left,r.bottom-r.top],"enabled":e.CurrentIsEnabled().unwrap_or_default().as_bool(),"focused":e.CurrentHasKeyboardFocus().unwrap_or_default().as_bool(),"offscreen":e.CurrentIsOffscreen().unwrap_or_default().as_bool()});
-            if !password {
+            complete &= button::simple_kind(kind);
+            let enabled = property!(CachedIsEnabled, CurrentIsEnabled)
+                .unwrap_or_default()
+                .as_bool();
+            let focused = property!(CachedHasKeyboardFocus, CurrentHasKeyboardFocus)
+                .unwrap_or_default()
+                .as_bool();
+            let offscreen = property!(CachedIsOffscreen, CurrentIsOffscreen)
+                .unwrap_or_default()
+                .as_bool();
+            let mut item = json!({"index":i,"path":path,"runtime_id":identity(&e).ok(),"name":name,"control_type":role,"is_password":password,"rect":[r.left,r.top,r.right-r.left,r.bottom-r.top],"enabled":enabled,"focused":focused,"offscreen":offscreen});
+            if !password
+                && !matches!(
+                    role,
+                    "Button" | "Pane" | "Window" | "Text" | "List" | "TabItem"
+                )
+            {
                 if let Ok(p) =
                     e.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
                 {
@@ -205,8 +306,10 @@ pub fn tree(id: usize, a: &Args, cfg: &V, stamp: &str) -> R<V> {
             items.push(item)
         }
     }
+    let changes = tracker.and_then(|t| t.bind(&items, &buttons, complete && count == items.len()));
     BUTTONS.with(|s| {
         *s.borrow_mut() = Some(ButtonCache {
+            changes,
             window: id,
             stamp: stamp.into(),
             elements: buttons,
@@ -283,10 +386,20 @@ fn resolve(id: usize, a: &Args, obs: &V) -> R<Element> {
     Ok(e)
 }
 pub fn focused_editor(id: usize) -> R<V> {
+    editor_at(id, None)
+}
+pub fn editor_at(id: usize, point: Option<(i32, i32)>) -> R<V> {
     let (api, _) = root(id)?;
     unsafe {
         let e = api.GetFocusedElement()?;
+        if let Some((x, y)) = point {
+            let hit = api.ElementFromPoint(windows::Win32::Foundation::POINT { x, y })?;
+            if identity(&hit)? != identity(&e)? {
+                return err("focus_changed");
+            }
+        }
         if e.CurrentControlType()? != UIA_EditControlTypeId
+            || e.CurrentIsOffscreen()?.as_bool()
             || !e.CurrentHasKeyboardFocus()?.as_bool()
             || !e.CurrentIsEnabled()?.as_bool()
             || e.CurrentIsPassword()?.as_bool()

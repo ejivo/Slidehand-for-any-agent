@@ -27,6 +27,21 @@ fn remaining_ms(last: u64, current: u64, frequency: u64, gap: u64) -> u64 {
 }
 
 impl Args {
+    pub fn submit_key(&self) -> bool {
+        self.cmd == "key"
+            && self.get("key").is_some_and(|k| {
+                k.eq_ignore_ascii_case("enter") || k.eq_ignore_ascii_case("return")
+            })
+    }
+    pub fn editor_step(&self) -> bool {
+        self.plain_typing()
+            || self.submit_key()
+            || (self.cmd == "key"
+                && matches!(
+                    self.get("key").unwrap_or("").to_ascii_lowercase().as_str(),
+                    "left" | "right" | "home" | "end" | "backspace" | "delete" | "ctrl+a"
+                ))
+    }
     pub fn plain_typing(&self) -> bool {
         self.cmd == "type"
             && self
@@ -40,7 +55,7 @@ impl App {
         match a.cmd.as_str() {
             "click-label" if a.has("dry-run") => return Ok(None),
             "click-label" | "launch" | "click" | "hold" | "move" | "scroll" | "drag" | "key"
-            | "key-down" | "type" | "select" | "perform" | "set-value" => (),
+            | "key-down" | "type" | "select" | "perform" | "set-value" | "invoke-button" => (),
             _ => return Ok(None),
         }
         let floor = self.cfg["action_gap_ms"]
@@ -64,7 +79,20 @@ impl App {
         write(&self.dir.join("last-action"), &json!(ticks()))
     }
 
-    pub fn mark_typing(&self, editor: V) -> R<()> {
+    pub fn mark_pointer(&self, a: &Args, id: usize, point: Option<(i32, i32)>) -> R<()> {
+        if a.cmd == "click"
+            && a.get("button").unwrap_or("left") == "left"
+            && a.get("count").unwrap_or("1") == "1"
+            && point.is_some()
+        {
+            if let Ok(editor) = access::editor_at(id, point) {
+                return self.mark_editor(editor);
+            }
+        }
+        self.mark_action()
+    }
+
+    pub fn mark_editor(&self, editor: V) -> R<()> {
         let stamp = ticks();
         write(&self.dir.join("last-action"), &json!(stamp))?;
         // A later action, including a PowerShell click, invalidates this stamp.
@@ -73,11 +101,25 @@ impl App {
     }
 
     fn same_editor(&self, a: &Args, last: u64) -> Option<V> {
-        let prev = read(&self.dir.join("last-editor")).ok()?;
         let id = a.hwnd().ok()?;
-        if prev[0] != last || prev[1]["window"] != id || desktop::fg() != id {
+        if desktop::fg() != id {
             return None;
         }
+        let prev = read(&self.dir.join("last-editor")).unwrap_or(V::Null);
+        let focused = if prev[0] == last && prev[1]["window"] == id {
+            let current = access::focused_editor(id).ok()?;
+            if current != prev[1] {
+                return None;
+            }
+            current
+        } else {
+            let (tick, window, x, y): (u64, usize, i32, i32) =
+                serde_json::from_value(read(&self.dir.join("last-click")).ok()?).ok()?;
+            if tick != last || id != window {
+                return None;
+            }
+            access::editor_at(id, Some((x, y))).ok()?
+        };
         if a.get("element").is_some() {
             let idx = a.number("element").ok()?;
             let obs = read(&self.path(id)).ok()?;
@@ -85,25 +127,27 @@ impl App {
                 .as_array()?
                 .iter()
                 .find(|n| n["index"] == idx)?;
-            if node["runtime_id"] != prev[1]["runtime_id"] {
+            if node["runtime_id"] != focused["runtime_id"] {
                 return None;
             }
         }
-        let focused = access::focused_editor(id).ok()?;
-        (focused == prev[1]).then_some(focused)
+        Some(focused)
     }
 
-    pub fn before_step(&mut self, a: &Args) -> R<()> {
+    pub fn before_step(&mut self, a: &Args, ready_link: bool) -> R<()> {
         self.continuing_editor = None;
         let Some(gap) = self.action_gap(a)? else {
             return Ok(());
         };
         self.require()?;
+        if ready_link && a.cmd == "invoke-button" && a.get("action-gap-ms").is_none() {
+            return Ok(());
+        }
         let mut frequency = 0;
         unsafe { QueryPerformanceFrequency(&mut frequency) };
         let last = self.last_action()?;
         let delay = remaining_ms(last, ticks(), frequency as u64, gap);
-        if delay > 0 && a.plain_typing() && a.get("action-gap-ms").is_none() {
+        if delay > 0 && a.editor_step() && a.get("action-gap-ms").is_none() {
             self.continuing_editor = self.same_editor(a, last);
             if self.continuing_editor.is_some() {
                 return Ok(());

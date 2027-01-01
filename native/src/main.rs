@@ -320,7 +320,7 @@ impl App {
             "session" => self.session(a),
             "batch" => self.batch(a),
             _ => {
-                self.before_step(a)?;
+                self.before_step(a, false)?;
                 self.execute(a)
             }
         }
@@ -345,6 +345,33 @@ impl App {
             .iter()
             .map(|row| Args::parse(row))
             .collect::<R<Vec<_>>>()?;
+        for (i, s) in steps.iter().enumerate() {
+            if s.cmd == "invoke-button" || s.get("expect-ready").is_some() {
+                if s.cmd == "invoke-button" {
+                    s.button_expectation()?;
+                } else {
+                    s.hwnd()?;
+                    s.limit("wait-ms", 5000, 5000)?;
+                    if !s.submit_key() || s.req("expect-ready")?.trim().is_empty() {
+                        return err("invalid_chain");
+                    }
+                }
+                if let Some(label) = s.get("expect-ready") {
+                    if s.get("if-text").is_some() {
+                        return err("invalid_chain");
+                    }
+                    if let Some(next) = steps.get(i + 1) {
+                        if next.cmd != "invoke-button"
+                            || next.get("text") != Some(label)
+                            || next.hwnd()? != s.hwnd()?
+                            || next.get("if-text").is_some()
+                        {
+                            return err("invalid_chain");
+                        }
+                    }
+                }
+            }
+        }
         for s in &mut steps {
             self.action_gap(s)?;
             if a.has("auto-pointer") && matches!(s.cmd.as_str(), "click" | "scroll" | "click-label")
@@ -364,6 +391,8 @@ impl App {
                     | "state"
                     | "expect-text"
                     | "expect-button"
+                    | "invoke-button"
+                    | "button-delta"
                     | "click-label"
                     | "click"
                     | "move"
@@ -385,10 +414,12 @@ impl App {
         let mut held = Vec::new();
         let mut skipped = Vec::new();
         let mut last = V::Null;
+        let mut link = None;
+        let mut verified = Vec::new();
         for (i, s) in steps.iter().enumerate() {
             let step = (|| -> R<V> {
                 // Check conditions against the settled window, before resolving the target.
-                self.before_step(s)?;
+                self.before_step(s, link.is_some())?;
                 if let Some(label) = s.get("if-text") {
                     let mut probe = Args {
                         cmd: "expect-text".into(),
@@ -415,7 +446,17 @@ impl App {
                 } else {
                     None
                 };
-                let result = self.execute(s)?;
+                let result = if s.submit_key() && s.get("expect-ready").is_some() {
+                    let v = self.submit_and_wait(s, &mut link)?;
+                    verified.push(i + 1);
+                    v
+                } else if s.cmd == "invoke-button" {
+                    let v = self.invoke_button(s, &mut link)?;
+                    verified.push(i + 1);
+                    v
+                } else {
+                    self.execute(s)?
+                };
                 if let Some((code, exists)) = k {
                     if s.cmd == "key-up" {
                         held.retain(|(v, _)| *v != code);
@@ -441,11 +482,22 @@ impl App {
                     }
                     let mut v = error(&*e);
                     v["batch"] = json!({"step":i+1,"completed":i-skipped.len(),"command":s.cmd,"skipped":skipped,"release_failed":failed});
+                    if !verified.is_empty() {
+                        v["batch"]["verified"] = json!(verified);
+                    }
+                    if v["error"]["code"] == "outcome_unknown" {
+                        v["error"]["retryable"] = json!(false);
+                    }
                     return Ok(v);
                 }
             }
         }
-        Ok(json!({"batch":{"completed":steps.len()-skipped.len(),"skipped":skipped,"final":last}}))
+        let mut result =
+            json!({"batch":{"completed":steps.len()-skipped.len(),"skipped":skipped,"final":last}});
+        if !verified.is_empty() {
+            result["batch"]["verified"] = json!(verified);
+        }
+        Ok(result)
     }
     fn execute(&self, a: &Args) -> R<V> {
         self.require()?;
@@ -458,6 +510,9 @@ impl App {
             }
             "click-label" | "expect-text" => self.wait_label(a),
             "expect-button" => self.expect_button(a),
+            "invoke-button" => self.invoke_button(a, &mut None),
+            "key" if a.get("expect-ready").is_some() => self.submit_and_wait(a, &mut None),
+            "button-delta" => self.button_delta(a),
             _ => self.act(a),
         }
     }

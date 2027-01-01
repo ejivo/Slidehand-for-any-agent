@@ -92,9 +92,28 @@ fn compare_uia() -> R<()> {
         "fixture foreground before snapshot: {}",
         desktop::fg() == id
     );
-    let result = test_index(&mut app, id);
+    let result =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| test_index(&mut app, id)));
     app.run(&command(&["session", "stop"])?)?;
-    result?;
+    result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+    let args = Args::default();
+    let mut timings = [vec![], vec![]];
+    for i in 0..10 {
+        let mut previous = None;
+        for mode in [i % 2, 1 - i % 2] {
+            let start = Instant::now();
+            let report = read_tree(id, &args, &app.cfg, "fixture", mode == 1)?;
+            timings[mode].push(start.elapsed().as_secs_f64() * 1000.);
+            if let Some(old) = previous {
+                assert!(old == report, "tree mismatch");
+            }
+            previous = Some(report);
+        }
+    }
+    for (name, mut ms) in ["live", "batch"].into_iter().zip(timings) {
+        ms.sort_by(f64::total_cmp);
+        println!("{} median={:.2}ms", name, (ms[4] + ms[5]) / 2.);
+    }
     let expected = collect(id, false)?;
     assert_eq!(
         expected
@@ -206,16 +225,162 @@ fn test_index(app: &mut App, id: usize) -> R<()> {
         (switches[49] + switches[50]) / 2.,
         switches[94]
     );
+    let mut lookups = Vec::new();
+    for i in 0..20 {
+        let name = format!("LabButton{}", (i * 17) % 100);
+        let start = Instant::now();
+        let (found, missing) = button::locate(id, &name, Some("Missing"))?;
+        lookups.push(start.elapsed().as_secs_f64() * 1000.);
+        assert!(missing.is_none());
+        let expected = obs["uia"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["name"] == name)
+            .unwrap();
+        assert_eq!(json!(identity(&found.unwrap())?), expected["runtime_id"]);
+    }
+    lookups.sort_by(f64::total_cmp);
+    println!(
+        "locate median={:.2}ms p95={:.2}ms",
+        (lookups[9] + lookups[10]) / 2.,
+        lookups[18]
+    );
+    let mut delta = probe.clone();
+    delta.cmd = "button-delta".into();
+    let refresh = |app: &mut App| -> R<V> {
+        let start = Instant::now();
+        let result = app.run(&delta)?;
+        println!(
+            "delta {:.2}ms {result}",
+            start.elapsed().as_secs_f64() * 1000.
+        );
+        Ok(result)
+    };
+    let mut stale = delta.clone();
+    stale.v.insert("observation-id".into(), "expired".into());
+    assert_eq!(
+        app.run(&stale).unwrap_err().to_string(),
+        "stale_observation"
+    );
+    let first = refresh(app)?;
+    assert_eq!(first["changed"], json!([]));
+    let previous = if first["pending"] != 0 {
+        first["checked"].as_u64().unwrap() - first["polled"].as_u64().unwrap()
+    } else {
+        0
+    };
+    ms(2050);
+    let mut audit = refresh(app)?;
+    let total = audit["tracked"].as_u64().unwrap();
+    let mut checked = audit["virtual"].as_u64().unwrap() + previous;
+    assert_eq!(audit["untracked"], 0);
+    loop {
+        assert_eq!(audit["changed"], json!([]));
+        checked += audit["checked"].as_u64().unwrap() - audit["polled"].as_u64().unwrap();
+        assert_eq!(checked + audit["pending"].as_u64().unwrap(), total);
+        if audit["pending"] == 0 {
+            break;
+        }
+        audit = app.run(&delta)?;
+    }
     mutate("disable")?;
+    let disabled = refresh(app)?;
+    assert_eq!(disabled["events"], 1);
+    assert_eq!(disabled["changed"][0]["enabled"], false);
+    let repeat = refresh(app)?;
+    assert_eq!(repeat["events"], 0);
+    assert_eq!(repeat["changed"], disabled["changed"]);
     assert!(!inspect()?);
-    mutate("enable")?;
+    mutate("later")?;
+    let mut checks = 0;
+    let start = Instant::now();
+    button::wait_ready(
+        obs["window"]["pid"].as_u64().unwrap() as u32,
+        Duration::from_secs(2),
+        || app.require(),
+        || {
+            checks += 1;
+            inspect()
+        },
+    )?;
+    println!(
+        "delayed button ready in {}ms, checks={checks}",
+        start.elapsed().as_millis()
+    );
     assert!(inspect()?);
+    assert_eq!(refresh(app)?["changed"], json!([]));
+    let check_live = || -> R<()> {
+        BUTTONS.with(|s| {
+            let cache = s.borrow();
+            let c = cache.as_ref().unwrap();
+            c.changes.as_ref().unwrap().live_buttons(id, &c.elements)?;
+            Ok(())
+        })
+    };
     for op in ["rename", "move", "remove"] {
         mutate(op)?;
+        if op == "remove" {
+            check_live()?;
+            assert!(button::locate(id, "LabButton99", None)?.0.is_none());
+        } else {
+            let v = refresh(app)?;
+            assert_eq!(v["events"], 1);
+            if op == "rename" {
+                assert_eq!(v["changed"][0]["name"], "Changed");
+            } else {
+                assert_ne!(v["changed"][0]["rect"], entry["rect"]);
+            }
+        }
         let e = inspect().unwrap_err();
         assert_eq!(e.to_string(), "stale_observation");
         println!("{op}: {e}");
     }
     mutate("restore")?;
+    check_live()?;
+    assert!(button::locate(id, "LabButton99", None)?.0.is_some());
+    mutate("duplicate")?;
+    check_live()?;
+    assert!(
+        matches!(button::locate(id,"LabButton98",None),Err(e) if e.to_string()=="ambiguous_label")
+    );
+    mutate("reset")?;
+    check_live()?;
+    assert!(button::locate(id, "LabButton99", None)?.0.is_some());
+    assert_eq!(
+        app.run(&delta).unwrap_err().to_string(),
+        "full_observation_required"
+    );
+    BUTTONS.with(|s| drop(s.take()));
+    let cold = button::locate(id, "LabButton99", None)?.0.unwrap();
+    check_live()?;
+    let warm = button::locate(id, "LabButton99", None)?.0.unwrap();
+    assert_eq!(identity(&cold)?, identity(&warm)?);
+    mutate("nest")?;
+    assert_eq!(
+        check_live().unwrap_err().to_string(),
+        "full_observation_required"
+    );
+    assert!(
+        matches!(button::locate(id,"LabButton99",None),Err(e) if e.to_string()=="ambiguous_label")
+    );
+    let full = walk(id, 10, 400, false)?;
+    for limit in [1, 3, 12] {
+        let partial = walk(id, 10, limit, false)?;
+        assert_eq!(partial.len(), limit);
+        for ((node, path), (expected, prefix)) in partial.iter().zip(&full) {
+            assert_eq!(path, prefix);
+            assert_eq!(identity(node)?, identity(expected)?);
+        }
+    }
+    mutate("unnest")?;
+    check_live()?;
+    assert_eq!(
+        collect(id, false)?
+            .iter()
+            .filter(|r| r.0.starts_with("LabButton"))
+            .count(),
+        100
+    );
     Ok(())
 }
