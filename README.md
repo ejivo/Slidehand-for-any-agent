@@ -1,4 +1,4 @@
-# Slidehand Lab 0.1.1 · Windows x64
+# Slidehand 底层加速计划 · Windows
 
 本分支独立研究 Windows 控件定位和本地执行。**实验功能不合并到主分支，也不随稳定版安装或更新。** 想参与测试的用户需单独下载实验包。
 
