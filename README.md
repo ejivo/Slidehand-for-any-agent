@@ -57,6 +57,6 @@ Apple 芯片的统一内存让 CPU 和 GPU 可以访问同一块内存，模型�
 
 ## 当前进度
 
-zxiu210：还没有哦，啥时候chronoglow27开始进行计划时就看不到这个自述文件了
+zxiu210：还没有哦，啥时候[@chronoglow27](https://github.com/chronoglow27)开始进行计划时就看不到这个自述文件了
 
 [如何使用](https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=RDdQw4w9WgXcQ&start_radio=1)
