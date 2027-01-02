@@ -1,4 +1,5 @@
 #requires -Version 7.4
+param([switch]$Preview)
 $ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
 try {
@@ -18,12 +19,15 @@ try {
     $notices=$assets.packageFolders.Keys | ForEach-Object {Join-Path $_ "microsoft.netcore.app.runtime.win-x64/$packVersion"} | Where-Object {Test-Path -LiteralPath "$_/LICENSE.TXT"} | Select-Object -First 1
     if (!$notices) {throw 'missing_runtime_notices'}
     $stage=Join-Path $PSScriptRoot "target/package-$([guid]::NewGuid().ToString('N'))"
-    $dest=Join-Path $PSScriptRoot "dist/slidehand-local-ai-$version-win-x64.zip"
+    $output=if ($Preview) {'target/preview'} else {'dist'}
+    $dest=Join-Path $PSScriptRoot "$output/slidehand-local-ai-$version-win-x64.zip"
     [void][IO.Directory]::CreateDirectory((Split-Path $dest))
     try {
         foreach ($folder in @('licenses','examples',"runtime/$tag")) { [void][IO.Directory]::CreateDirectory("$stage/$folder") }
-        Copy-Item -LiteralPath 'target/publish/slidehand-ai.exe','README.md','LICENSE','BENCHMARK.md','STRESS.md','config.example.json','run-lab.ps1','measure.ps1' -Destination $stage
-        Copy-Item -LiteralPath 'examples/web.json','examples/navigation.json','examples/choice.json' -Destination "$stage/examples"
+        Copy-Item -LiteralPath 'target/publish/slidehand-ai.exe','README.md','LICENSE','BENCHMARK.md','STRESS.md','config.example.json','run-lab.ps1','measure.ps1','register-ollama.ps1' -Destination $stage
+        foreach ($example in 'web','navigation','choice','exact','named','visual','visual-fast') {
+            Copy-Item -LiteralPath "examples/$example.json" -Destination "$stage/examples"
+        }
         Copy-Item -LiteralPath 'licenses/llama.cpp.txt',"$notices/LICENSE.TXT","$notices/THIRD-PARTY-NOTICES.TXT" -Destination "$stage/licenses"
         $runtime=[IO.Compression.ZipFile]::OpenRead((Resolve-Path $archive).Path)
         try {

@@ -1,19 +1,49 @@
 #requires -Version 7.4
+using namespace System.Windows.Automation
 param([Parameter(Mandatory)][string]$Task,[Parameter(Mandatory)][string]$Main,
-      [Parameter(Mandatory)][long]$Window)
+      [Parameter(Mandatory)][long]$Window,
+      [ValidateSet('auto','required','off')][string]$Vision='auto')
 $ErrorActionPreference='Stop'
 $total=[Diagnostics.Stopwatch]::StartNew()
 $active=$null
-$timing=[ordered]@{active_ms=$null;initial_scan_ms=$null;decisions_ms=@();tokens=@();prompt_ms=@();generation_ms=@();invocations_ms=@();rescans_ms=@()}
+$timing=[ordered]@{active_ms=$null;initial_scan_ms=$null;decisions_ms=@();tokens=@();prompt_ms=@();generation_ms=@();invocations_ms=@();rescans_ms=@();vision=$false;images_ms=@();image_bytes=@();tiers=@();pixel_ms=@()}
 $result=$null
+$timing.early_ready=@()
+$timing.gap_wait_ms=@()
 $completed=0
 $mainRoot=(Get-Item -LiteralPath $Main).FullName
 $state=if($env:ACU_HOME){$env:ACU_HOME}else{Join-Path $mainRoot '.acu-state'}
 $sessionDir=Join-Path $state 'rust-session'
 $mission=Get-Content -Raw -Encoding utf8 -LiteralPath $Task | ConvertFrom-Json -AsHashtable
 $ai=Join-Path $PSScriptRoot 'slidehand-ai.exe'
-if (!(Test-Path -LiteralPath $ai)) {$ai=Join-Path $PSScriptRoot 'bin/Release/net10.0-windows/slidehand-ai.exe'}
+$aiArgs=@('serve-task')
+if (!(Test-Path -LiteralPath $ai)) {
+    $ai='dotnet'
+    $aiArgs=@("$PSScriptRoot/bin/Release/net10.0-windows/slidehand-ai.dll",'serve-task')
+}
 $sessionId=$null
+$windowOwner=$null
+function Protect-ForegroundWindow {
+    if (!('SlidehandFrameWindow' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class SlidehandFrameWindow {
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+    public static uint Owner(IntPtr window) {
+        if (window == IntPtr.Zero || GetForegroundWindow() != window) return 0;
+        uint pid;
+        return GetWindowThreadProcessId(window, out pid) == 0 ? 0 : pid;
+    }
+}
+'@
+    }
+    $ownerId=[SlidehandFrameWindow]::Owner([IntPtr]$Window)
+    if (!$ownerId) {throw 'activation_failed'}
+    $script:windowOwner=[Diagnostics.Process]::GetProcessById($ownerId)
+    $null=$script:windowOwner.Handle
+}
 function Assert-CurrentSession {
     if ([IO.File]::Exists("$state/esc-paused") -or [IO.File]::Exists("$sessionDir/cancel")) {throw 'user_cancelled'}
     if ([IO.File]::Exists("$sessionDir/stop")) {throw 'session_stopped'}
@@ -21,6 +51,196 @@ function Assert-CurrentSession {
     if (!$s.session_id -or $s.permission -ne 'standard' -or $s.mcp_owner) {throw 'standard_cli_required'}
     if ($script:sessionId -and $s.session_id -cne $script:sessionId) {throw 'session_changed'}
     $script:sessionId=$s.session_id
+    if ($windowOwner -and ($windowOwner.HasExited -or [SlidehandFrameWindow]::Owner([IntPtr]$Window) -ne $windowOwner.Id)) {
+        throw 'window_changed'
+    }
+}
+function Resolve-VisionMode($mission,[string]$mode,$hello) {
+    if ($mission.Contains('require_image') -and $mission.require_image -isnot [bool]) {throw 'invalid_task'}
+    if ($mode -eq 'required') {$mission.require_image=$true}
+    $enabled=$mode -ne 'off' -and $hello.vision -is [bool] -and $hello.vision
+    if (!$enabled -and $mission.require_image) {throw 'vision_unavailable'}
+    $enabled
+}
+function Read-FrameLayout($scan) {
+    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+    $root=[AutomationElement]::FromHandle([IntPtr]$Window)
+    if (!$root -or $root.Current.ProcessId -ne $windowOwner.Id -or $root.Current.NativeWindowHandle -ne $Window) {
+        throw 'window_changed'
+    }
+    $type=[AutomationElement]::ControlTypeProperty
+    $filter=[PropertyCondition]::new($type,[ControlType]::Document)
+    $docs=@($root.FindAll([TreeScope]::Descendants,$filter) | Where-Object {!$_.Current.IsOffscreen})
+    if ($docs.Count -ne 1) {return}
+    $doc=$docs[0]
+    $roles=[OrCondition]::new([PropertyCondition]::new($type,[ControlType]::Button),
+        [PropertyCondition]::new($type,[ControlType]::Hyperlink))
+    $nodes=$doc.FindAll([TreeScope]::Descendants,$roles)
+    if ($nodes.Count -gt 160) {return}
+    $names=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($row in $scan.controls) { $null=$names.Add($row[2]) }
+    $targets=@(foreach ($node in $nodes) {
+        $item=$node.Current
+        if ($item.IsOffscreen -or $item.IsPassword -or !$names.Contains($item.Name)) {continue}
+        $box=$item.BoundingRectangle
+        if ($box.IsEmpty -or $box.Width -le 0 -or $box.Height -le 0) {continue}
+        [ordered]@{key=($node.GetRuntimeId() -join ',');name=$item.Name;role=$item.ControlType.ProgrammaticName.Split('.')[-1]
+            enabled=$item.IsEnabled;left=$box.Left;top=$box.Top;right=$box.Right;bottom=$box.Bottom}
+    })
+    [ordered]@{window=$root.Current.BoundingRectangle.ToString();doc=($doc.GetRuntimeId() -join ',')
+        title=$doc.Current.Name;targets=$targets}
+}
+function Convert-ControlRegions($controls,$targets,$meta,[int]$w,[int]$h) {
+    if (!$targets -or $null -eq $meta.origin_x -or $null -eq $meta.origin_y) {return}
+    $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $duplicates=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $byName=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    foreach ($row in $controls) {
+        if (!$seen.Add($row[2])) {$null=$duplicates.Add($row[2])}
+    }
+    foreach ($box in $targets) {
+        if (![string]::IsNullOrWhiteSpace($box.name) -and !$byName.TryAdd($box.name,$box)) {
+            $null=$duplicates.Add($box.name)
+        }
+    }
+    foreach ($row in $controls) {
+        $name=$row[2]
+        if ($row[1] -cnotin 'Button','Hyperlink' -or [string]::IsNullOrWhiteSpace($name)) {continue}
+        if ($duplicates.Contains($name) -or !$byName.ContainsKey($name)) {continue}
+        $box=$byName[$name]
+        if (!$box.enabled -or $box.role -cne $row[1]) {continue}
+        $left=$box.left-$meta.origin_x
+        $top=$box.top-$meta.origin_y
+        $right=$box.right-$meta.origin_x
+        $bottom=$box.bottom-$meta.origin_y
+        if ($left -lt 0 -or $top -lt 0 -or $right -gt $meta.width -or $bottom -gt $meta.height) {continue}
+        # Round inward to avoid sampling the page background at either edge.
+        $x=[int][Math]::Ceiling($left*$w/$meta.width)
+        $y=[int][Math]::Ceiling($top*$h/$meta.height)
+        $width=[int][Math]::Floor($right*$w/$meta.width)-$x
+        $height=[int][Math]::Floor($bottom*$h/$meta.height)-$y
+        if ($width -gt 0 -and $height -gt 0) {
+            @{index=$row[0];x=$x;y=$y;width=$width;height=$height}
+        }
+    }
+}
+function Convert-WindowFrame([string]$path,$meta,[string]$stamp,$controls,$targets) {
+    $original=[Drawing.Image]::FromFile($path)
+    try {
+        if ($original.Width -ne $meta.width -or $original.Height -ne $meta.height) {throw 'frame_size_changed'}
+        foreach ($edge in 1280,896) {
+            $scale=[Math]::Min(1.0,$edge/[Math]::Max($original.Width,$original.Height))
+            $w=[Math]::Max(1,[int]($original.Width*$scale))
+            $h=[Math]::Max(1,[int]($original.Height*$scale))
+            $buffer=[IO.MemoryStream]::new()
+            $resized=$graphics=$null
+            try {
+                $resized=[Drawing.Bitmap]::new($w,$h)
+                $graphics=[Drawing.Graphics]::FromImage($resized)
+                $graphics.InterpolationMode=[Drawing.Drawing2D.InterpolationMode]::HighQualityBilinear
+                $graphics.DrawImage($original,0,0,$w,$h)
+                $resized.Save($buffer,[Drawing.Imaging.ImageFormat]::Jpeg)
+                if ($buffer.Length -le 1MB) {
+                    $image=@{observation_id=$stamp;mime='image/jpeg';data=[Convert]::ToBase64String($buffer.GetBuffer(),0,[int]$buffer.Length)}
+                    if ($targets) {
+                        $regions=@(Convert-ControlRegions $controls $targets $meta $w $h)
+                        if ($regions.Count) {$image.regions=$regions}
+                    }
+                    return $image
+                }
+            } finally {
+                if ($graphics) {$graphics.Dispose()}
+                if ($resized) {$resized.Dispose()}
+                $buffer.Dispose()
+            }
+        }
+        throw 'frame_too_large'
+    } finally { $original.Dispose() }
+}
+function Get-BoundFrame($snapshot,[string]$stamp,$controls,$targets) {
+    $info=$snapshot.window
+    if (!$stamp -or !$snapshot.observation_id -or $info.id -ne $Window -or $info.pid -ne $windowOwner.Id -or
+        $info.foreground -isnot [bool] -or !$info.foreground) {throw 'window_changed'}
+    $path=[IO.Path]::GetFullPath("$sessionDir/window-$Window.png")
+    if (!$snapshot.screenshot.path -or [IO.Path]::GetFullPath($snapshot.screenshot.path) -ne $path -or
+        ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint)) {throw 'invalid_frame_path'}
+    $file="$sessionDir/observation-$Window.json"
+    $before=[IO.File]::ReadAllText($file)
+    $identity=$before | ConvertFrom-Json -AsHashtable
+    if ($identity.observation_id -cne $snapshot.observation_id -or $identity.window.pid -ne $windowOwner.Id -or
+        $identity.window.id -ne $Window) {throw 'stale_frame'}
+    $changed=[IO.File]::GetLastWriteTimeUtc($path)
+    $image=Convert-WindowFrame $path $snapshot.screenshot $stamp $controls $targets
+    if ([IO.File]::ReadAllText($file) -cne $before -or [IO.File]::GetLastWriteTimeUtc($path) -ne $changed) {throw 'stale_frame'}
+    $image
+}
+function Read-WindowSnapshot {
+    # --no-text already bypasses OCR and UIA. The main package rejects --fast with it.
+    $capture=Open-LocalWorker "$mainRoot/cu.exe" @('snapshot','--window',"$Window",'--no-text')
+    try {
+        $reply=Send-LocalRequest $capture $null 8000
+        if (!$reply.ok) {throw ($reply.error.code ?? 'frame_unavailable')}
+        $reply.state
+    } finally {
+        if (!$capture.WaitForExit(150)) {$capture.Kill($true)}
+        $capture.Dispose()
+    }
+}
+function Add-ScanImage($scan) {
+    if (!$timing.vision -or !$scan.ok) {return}
+    $watch=[Diagnostics.Stopwatch]::StartNew()
+    try {
+        Assert-CurrentSession
+        $layout=if ($mission.goal -match '背景|底色|颜色|色块|[红橙黄绿青蓝紫粉黑白灰棕]色|\b(background|colou?r|red|green|blue|yellow)\b') {
+            Read-FrameLayout $scan
+        }
+        $snapshot=Read-WindowSnapshot
+        Assert-CurrentSession
+        if ($layout) {
+            $after=Read-FrameLayout $scan
+            if (($layout | ConvertTo-Json -Depth 5 -Compress) -cne ($after | ConvertTo-Json -Depth 5 -Compress)) {throw 'stale_frame'}
+        }
+        $scan.image=Get-BoundFrame $snapshot $scan.observation_id $scan.controls $layout.targets
+        Assert-CurrentSession
+        $data=$scan.image.data
+        $timing.image_bytes+=[int](($data.Length/4)*3-($data.Length-$data.TrimEnd('=').Length))
+    } finally { $timing.images_ms+=$watch.ElapsedMilliseconds }
+}
+function Save-DecisionTiming($choice) {
+    if ($choice.tier) {$timing.tiers+=$choice.tier}
+    if ($null -ne $choice.pixel_ms) {$timing.pixel_ms+=$choice.pixel_ms}
+    if ($choice.tier -cne 'exact' -and $null -ne $choice.decision_ms) {
+        $timing.decisions_ms+=$choice.decision_ms
+        $timing.tokens+=$choice.completion_tokens
+        $timing.prompt_ms+=$choice.prompt_ms
+        $timing.generation_ms+=$choice.generation_ms
+    }
+}
+function Send-StagedRequest($worker,$request) {
+    $current=$request.scan
+    if ($current) {
+        if ($current.Contains('image')) {throw 'unexpected_image'}
+        $current.can_image=$timing.vision
+        if ($windowOwner) {$current.window_scope="$sessionId-$($windowOwner.Id)-$Window"}
+        if ($mission.require_image) {Add-ScanImage $current}
+    }
+    $watch=[Diagnostics.Stopwatch]::StartNew()
+    $choice=Send-LocalRequest $worker $request 90000
+    Save-DecisionTiming $choice
+    if ($choice.status -cne 'need_image') {return $choice}
+
+    # Continue this same decision once. Never resubmit a task, receipt or action.
+    if (!$current.ok -or $choice.observation_id -isnot [string] -or !$choice.observation_id -or
+        ![string]::Equals($current.observation_id,$choice.observation_id,[StringComparison]::Ordinal)) {throw 'stale_observation'}
+    if (!$current.can_image) {throw 'vision_unavailable'}
+    if ($current.image) {throw 'duplicate_image_request'}
+    Add-ScanImage $current
+    $remaining=90000-$watch.ElapsedMilliseconds
+    if ($remaining -le 0) {throw 'worker_timeout'}
+    $choice=Send-LocalRequest $worker @{op='image';image=$current.image} $remaining
+    Save-DecisionTiming $choice
+    if ($choice.status -ceq 'need_image') {throw 'duplicate_image_request'}
+    $choice
 }
 function Open-LocalWorker([string]$exe,[string[]]$arguments) {
     $info=[Diagnostics.ProcessStartInfo]::new($exe)
@@ -34,8 +254,14 @@ function Open-LocalWorker([string]$exe,[string[]]$arguments) {
 }
 function Send-LocalRequest($worker,$body,[long]$timeout) {
     Assert-CurrentSession
-    if ($body) {$worker.StandardInput.WriteLine(($body | ConvertTo-Json -Depth 12 -Compress))}
     $watch=[Diagnostics.Stopwatch]::StartNew()
+    if ($body) {
+        $pending=$worker.StandardInput.WriteLineAsync(($body | ConvertTo-Json -Depth 12 -Compress))
+        while (!$pending.Wait(35)) {
+            Assert-CurrentSession
+            if ($watch.ElapsedMilliseconds -gt $timeout) {throw 'worker_timeout'}
+        }
+    }
     $reply=$worker.StandardOutput.ReadLineAsync()
     while (!$reply.Wait(35)) {
         Assert-CurrentSession
@@ -50,32 +276,36 @@ $agent=$null
 $sent=$false
 try {
     Assert-CurrentSession
+    if ($Vision -ne 'off') {Protect-ForegroundWindow}
     $stage=[Diagnostics.Stopwatch]::StartNew()
     $lab=Open-LocalWorker 'pwsh' @('-NoProfile','-File',"$mainRoot/cu.ps1",'lab','--window',"$Window")
     $scan=Send-LocalRequest $lab @{op='scan'} 8000
     $timing.lab_start_scan_ms=$stage.ElapsedMilliseconds
     if (!$scan.ok) {throw $scan.error}
     $stage.Restart()
-    $agent=Open-LocalWorker $ai @('serve')
-    $hello=Send-LocalRequest $agent $null 185000
+    if ($mission.Contains('require_image') -and $mission.require_image -isnot [bool]) {throw 'invalid_task'}
+    if ($Vision -eq 'required') {$mission.require_image=$true}
+    $agent=Open-LocalWorker $ai $aiArgs
+    $hello=Send-LocalRequest $agent $mission 185000
     $timing.model_start_ms=$stage.ElapsedMilliseconds
+    $timing.model_loaded=$hello.model_loaded
+    $timing.model_reused=$hello.model_reused
+    $timing.model_pid=$hello.model_pid
+    $timing.integrity_sid=$hello.integrity_sid
+    $timing.idle_timeout_s=$hello.idle_timeout_s
     $timing.ready_ms=$hello.ready_ms
     $timing.warmup_ms=$hello.warmup_ms
     if ($hello.status -ne 'ready') {throw ($hello.error ?? 'model_unavailable')}
     if ($hello.protocol -ne 1 -or $null -eq $hello.warmup_ms) {throw 'incompatible_model_worker'}
+    $timing.vision=Resolve-VisionMode $mission $Vision $hello
+    if ($timing.vision) {Add-Type -AssemblyName System.Drawing}
     $active=[Diagnostics.Stopwatch]::StartNew()
     $scan=Send-LocalRequest $lab @{op='scan'} 8000
     $timing.initial_scan_ms=$active.ElapsedMilliseconds
     if (!$scan.ok) {throw $scan.error}
-    $request=@{op='begin';task=$mission;scan=$scan}
+    $request=@{op='begin';scan=$scan}
     for ($i=0; $i -le 24; $i++) {
-        $choice=Send-LocalRequest $agent $request 90000
-        if ($null -ne $choice.decision_ms) {
-            $timing.decisions_ms+=$choice.decision_ms
-            $timing.tokens+=$choice.completion_tokens
-            $timing.prompt_ms+=$choice.prompt_ms
-            $timing.generation_ms+=$choice.generation_ms
-        }
+        $choice=Send-StagedRequest $agent $request
         if ($choice.status -ne 'dispatch') {
             $result=$choice
             break
@@ -90,6 +320,8 @@ try {
         try { $receipt=Send-LocalRequest $lab $cmd 12000 }
         finally { $timing.invocations_ms+=$stage.ElapsedMilliseconds }
         $sent=$false
+        $timing.early_ready+=[bool]$receipt.early_ready
+        $timing.gap_wait_ms+=$receipt.gap_wait_ms
         if ($receipt.ok -and $receipt.verified -and $receipt.label -ceq $cmd.expect) {$completed++}
         $request=@{op='result';receipt=$receipt}
         if ($receipt.ok -and $receipt.verified -and $receipt.label -ceq $cmd.expect -and $receipt.label -cne $mission.done_when) {
@@ -105,11 +337,14 @@ try {
     $result=@{status='handoff';reason=$reason;completed=$completed}
 } finally {
     if ($active) {$timing.active_ms=$active.ElapsedMilliseconds}
+    if ($windowOwner) {$windowOwner.Dispose()}
     foreach($worker in @($lab,$agent)) {
         if ($null -ne $worker) {
-            $worker.StandardInput.Close()
-            if (!$worker.WaitForExit(1500)) {$worker.Kill($true)}
-            $worker.Dispose()
+            try {
+                try { $worker.StandardInput.Close() }
+                catch { if (!$worker.HasExited) {$worker.Kill($true)} }
+                if (!$worker.WaitForExit(1500)) {$worker.Kill($true)}
+            } finally { $worker.Dispose() }
         }
     }
 }

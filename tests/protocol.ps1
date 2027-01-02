@@ -2,14 +2,8 @@
 param([ValidateRange(1,50)][int]$Rounds=3)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
-$psi=[Diagnostics.ProcessStartInfo]::new("$root/bin/Release/net10.0-windows/slidehand-ai.exe")
-$psi.WorkingDirectory=$root
-$psi.UseShellExecute=$false
-$psi.CreateNoWindow=$true
-$psi.RedirectStandardInput=$psi.RedirectStandardOutput=$true
-$psi.StandardInputEncoding=$psi.StandardOutputEncoding=[Text.UTF8Encoding]::new($false)
-$psi.ArgumentList.Add('serve')
-$agent=[Diagnostics.Process]::Start($psi)
+. "$PSScriptRoot/model-worker.ps1"
+$agent=Start-TestModel $root
 function Read-Answer([string]$Status) {
     $line=$agent.StandardOutput.ReadLineAsync()
     if (!$line.Wait(185000) -or !$line.Result) {throw 'missing_response'}

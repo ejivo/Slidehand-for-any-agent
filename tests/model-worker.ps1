@@ -1,11 +1,13 @@
-function Start-TestModel([string]$Project) {
-    $info=[Diagnostics.ProcessStartInfo]::new("$Project/bin/Release/net10.0-windows/slidehand-ai.exe")
+function Start-TestModel([string]$Project,[string]$Mode='serve',[switch]$AppHost) {
+    $program="$Project/bin/Release/net10.0-windows/slidehand-ai"
+    $info=[Diagnostics.ProcessStartInfo]::new(($AppHost ? "$program.exe" : 'dotnet'))
+    if (!$AppHost) {$info.ArgumentList.Add("$program.dll")}
     $info.WorkingDirectory=$Project
     $info.UseShellExecute=$false
     $info.CreateNoWindow=$true
     $info.RedirectStandardInput=$info.RedirectStandardOutput=$true
     $info.StandardInputEncoding=$info.StandardOutputEncoding=[Text.UTF8Encoding]::new($false)
-    $info.ArgumentList.Add('serve')
+    $info.ArgumentList.Add($Mode)
     [Diagnostics.Process]::Start($info)
 }
 function Request-TestModel($Worker,$Body,[scriptblock]$Guard) {

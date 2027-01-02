@@ -1,0 +1,12 @@
+{
+  "goal": "在本地演示页先运行测试，再检查链接。",
+  "summary": "目标和顺序都已确定，按步骤核对每次回执。",
+  "allowed": [
+    {"text":"Check link","expect":"Visited","after":"Run test"},
+    {"text":"Run test","expect":"Complete"}
+  ],
+  "exact_steps":["Run test","Check link"],
+  "done_when":"Visited",
+  "max_steps":2,
+  "timeout_ms":60000
+}

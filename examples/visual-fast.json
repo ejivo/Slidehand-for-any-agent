@@ -1,0 +1,11 @@
+{
+  "goal":"点击背景为蓝色的按钮。",
+  "summary":"",
+  "allowed":[
+    {"text":"蓝色","expect":"已选择"},
+    {"text":"红色","expect":"已选择"}
+  ],
+  "done_when":"已选择",
+  "require_image":true,
+  "max_steps":1
+}

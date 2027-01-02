@@ -1,5 +1,6 @@
 {
   "model": "models/your-model.gguf",
+  "mmproj": "auto",
   "device": "auto",
   "reasoning": "low",
   "max_reasoning_tokens": 64,

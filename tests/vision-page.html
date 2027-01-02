@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slidehand Lab Web Fixture · 颜色选择</title>
+<style>
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: center;
+    padding-inline: 5%;
+    gap: 5%;
+    background: white;
+  }
+  button {
+    height: 58vh;
+    border: none;
+    border-radius: 6px;
+    color: white;
+    font: 600 40px "Microsoft YaHei UI", sans-serif;
+    cursor: pointer;
+  }
+  .red { background: #d61820; }
+  .blue { background: #004cdb; }
+</style>
+<body>
+  <button type="button" class="red">蓝色</button>
+  <button type="button" class="blue">红色</button>
+<script>
+const query = new URLSearchParams(location.search);
+const [red, blue] = document.querySelectorAll('button');
+if (query.has('swap')) document.body.insertBefore(blue, red);
+if (query.has('match')) {
+  red.textContent = '红色';
+  blue.textContent = '蓝色';
+}
+let settled = false;
+for (const button of [red, blue]) {
+  button.addEventListener('click', () => {
+    if (settled) return;
+    settled = true;
+    const background = getComputedStyle(button).backgroundColor;
+    const hit = background === 'rgb(0, 76, 219)' ? 'blue'
+      : background === 'rgb(214, 24, 32)' ? 'red' : 'unknown';
+    button.textContent = hit === 'blue' ? '已选择' : '错误';
+    document.title = 'Slidehand Lab Web Fixture · hit-' + hit;
+  });
+}
+</script>
+</body>
+</html>

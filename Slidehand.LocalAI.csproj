@@ -10,4 +10,5 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup><Compile Include="src/*.cs" /></ItemGroup>
+  <ItemGroup><PackageReference Include="System.Drawing.Common" Version="10.0.16" /></ItemGroup>
 </Project>

@@ -31,6 +31,8 @@ $decisions=@($completed | ForEach-Object { $_.timing.decisions_ms })
 $prompts=@($completed | ForEach-Object { $_.timing.prompt_ms } | Where-Object { $null -ne $_ })
 $generations=@($completed | ForEach-Object { $_.timing.generation_ms } | Where-Object { $null -ne $_ })
 $invocations=@($completed | ForEach-Object { $_.timing.invocations_ms })
+$images=@($completed | ForEach-Object { $_.timing.images_ms } | Where-Object { $null -ne $_ })
+$capture=Get-Sum $images
 $scan=Get-Sum @($completed | ForEach-Object { $_.timing.initial_scan_ms; $_.timing.rescans_ms })
 $duration=Get-Sum @($completed | ForEach-Object { $_.timing.active_ms })
 $decision=Get-Sum $decisions
@@ -39,11 +41,12 @@ $percent=if ($duration -gt 0) {
     [ordered]@{decision=[math]::Round(100*$decision/$duration,2)
         invoke_verify=[math]::Round(100*$action/$duration,2)
         scan=[math]::Round(100*$scan/$duration,2)
-        other=[math]::Round(100*($duration-$decision-$action-$scan)/$duration,2)}
+        image=[math]::Round(100*$capture/$duration,2)
+        other=[math]::Round(100*($duration-$decision-$action-$scan-$capture)/$duration,2)}
 }
 [ordered]@{
     batch=$Batch;attempts=$rows.Count;done=$completed.Count;failures=$failures
     scenes=$scenes;decision=Get-IntervalStats $decisions;invoke_verify=Get-IntervalStats $invocations
-    prompt=Get-IntervalStats $prompts;generation=Get-IntervalStats $generations
+    prompt=Get-IntervalStats $prompts;generation=Get-IntervalStats $generations;capture=Get-IntervalStats $images
     active_ms=$duration;share_pct=$percent
 } | ConvertTo-Json -Depth 6

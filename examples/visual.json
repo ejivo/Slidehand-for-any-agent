@@ -1,0 +1,12 @@
+{
+  "goal": "点击背景为蓝色的按钮。",
+  "summary": "只判断按钮背景的真实颜色。按钮上的文字仅用来定位控件，无法确定时停止。",
+  "allowed": [
+    {"text":"蓝色","expect":"已选择"},
+    {"text":"红色","expect":"已选择"}
+  ],
+  "require_image":true,
+  "done_when":"已选择",
+  "max_steps":1,
+  "timeout_ms":60000
+}

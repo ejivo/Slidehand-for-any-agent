@@ -1,0 +1,9 @@
+{
+  "goal": "点击“Run test”按钮。",
+  "summary": "",
+  "allowed": [
+    {"text":"Run test","expect":"Complete"}
+  ],
+  "done_when":"Complete",
+  "max_steps":1
+}
