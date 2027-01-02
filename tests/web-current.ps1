@@ -1,6 +1,19 @@
 #requires -Version 7.0
-param([switch]$Accessible,[switch]$ReadOnly,[switch]$Managed,[switch]$Compare,[switch]$NetTest,[switch]$Live,[switch]$Escape,[switch]$Tab,[switch]$Navigation,[switch]$Chinese,[switch]$Controller,[switch]$Physical,[switch]$Chain,[ValidateSet('unknown','cancel','disconnect')][string]$ChainStop,[switch]$Rare,[ValidateRange(1,[long]::MaxValue)][long]$FlightWindow,[switch]$LocalFlight,[switch]$Cover,[switch]$CheckBackground,[ValidateRange(1,50)][int]$Rounds=1,[string]$MainZip="$PSScriptRoot/../../Slidehand-for-any-agent/slidehand-0.4.4-win-x64.zip")
+param([switch]$TimerOnly,[switch]$EventWait,[switch]$Cached,[switch]$Dense,[switch]$Accessible,[switch]$ReadOnly,[switch]$Managed,[switch]$Compare,[switch]$NetTest,[switch]$Live,[switch]$Escape,[switch]$Tab,[switch]$Navigation,[switch]$Chinese,[switch]$Controller,[switch]$Physical,[switch]$Chain,[ValidateSet('unknown','cancel','disconnect')][string]$ChainStop,[switch]$Rare,[ValidateRange(1,[long]::MaxValue)][long]$FlightWindow,[switch]$LocalFlight,[switch]$Cover,[switch]$CheckBackground,[ValidateRange(1,50)][int]$Rounds=1,[string]$MainZip="$PSScriptRoot/../../Slidehand-for-any-agent/slidehand-0.4.4-win-x64.zip")
 $ErrorActionPreference='Stop'
+if ($TimerOnly -and !$EventWait) {throw 'TimerOnly requires EventWait'}
+if ($EventWait) {
+    if ($ReadOnly -or $Escape) {throw 'EventWait uses local input and a dedicated cancellation check'}
+    $Cached=$Dense=$true
+}
+if ($Cached) {
+    if ($Controller -or $Physical -or $Chain -or $ChainStop -or $FlightWindow -or $LocalFlight -or $NetTest) {throw 'Cached requires a standalone foreground fixture'}
+    $Live=$true
+}
+if ($Dense) {
+    if ($FlightWindow -or $Physical -or $LocalFlight -or $Chinese -or $Rare -or $Chain -or $Navigation -or $NetTest) {throw 'Dense requires the local web fixture'}
+    $Live=$true
+}
 if ($Physical) {
     if ($ReadOnly -or $FlightWindow -or $LocalFlight -or $Chain -or $ChainStop -or $Chinese -or $Rare -or $Navigation -or $NetTest -or $Compare -or $CheckBackground) {throw '物理输入测试只能使用独立的本地键鼠测试页'}
     $Controller=$Tab=$true
@@ -90,6 +103,7 @@ try {
         $elapsed=[Diagnostics.Stopwatch]::StartNew()
     } else {
         $page=[uri]::new((Get-Item "$PSScriptRoot/web.html").FullName)
+        if ($Dense) { $page=[uri]::new($page.AbsoluteUri+'?dense') }
         if ($Navigation) {$page=[uri]::new((Get-Item "$PSScriptRoot/web-list.html").FullName)}
         $titlePattern='*Slidehand Lab Web Fixture*'
         if ($Physical) {$page=[uri]::new((Get-Item "$PSScriptRoot/web-input.html").FullName)}
@@ -181,8 +195,10 @@ try {
         $psi.StandardInputEncoding=$psi.StandardOutputEncoding=[Text.UTF8Encoding]::new($false)
         $arguments=if ($legacy) { @('-NoProfile','-File',$adapter,'-LegacyMain',$main,'-Window',"$id") }
             elseif ($Controller) { @('-NoProfile','-File',"$main/cu.ps1",'lab','--window',"$id") }
+            elseif ($Cached) { @('-NoProfile','-File',"$root/web-cached.ps1",'-Main',$main,'-Window',"$id") }
             else { @('-NoProfile','-File',"$root/web-live.ps1",'-Main',$main,'-Window',"$id") }
         foreach ($arg in $arguments) {$psi.ArgumentList.Add($arg)}
+        if ($TimerOnly) {$psi.ArgumentList.Add('-TimerOnly')}
         if ($FlightWindow -and $background) {
             $psi.ArgumentList.Add($(if ($Controller -and !$legacy) {'--read-only-pid'} else {'-ReadOnlyPid'}))
             $psi.ArgumentList.Add("$($win.pid)")
@@ -208,6 +224,28 @@ try {
                     }
                 }
                 . "$PSScriptRoot/flight.ps1"
+                return
+            } elseif ($EventWait) {
+                $initial=Send-Web @{op='scan';wait_for='Item 51';timeout_ms=0}
+                if (!$initial.ok -or $initial.controls.Count -ne 1 -or $initial.controls[0][2] -cne 'Item 51' -or !$initial.partial) {throw "Target missing $($initial.error)"}
+                if ((Send-Web @{op='scan';wait_for='Missing';timeout_ms=180}).error -ne 'target_timeout') {throw 'Timeout failed'}
+                if ((Send-Web @{op='invoke';observation_id=$initial.observation_id;index=0;text='Item 51';expect='Unexpected'}).error -ne 'stale_observation') {throw 'Expired scan accepted'}
+                if ((Send-Web @{op='scan';wait_for='Item 51';timeout_ms=-1}).error -ne 'invalid_wait') {throw 'Invalid wait accepted'}
+                $start=Send-Web @{op='scan';wait_for='Run test'}
+                $action=Send-Web @{op='invoke';observation_id=$start.observation_id;index=0;text='Run test';expect='Complete'}
+                if (!$action.verified) {throw "Action failed $($action.error)"}
+                $result=Send-Web @{op='scan';wait_for='加载完成';timeout_ms=2500}
+                if (!$result.ok -or $result.controls[0][2] -cne '加载完成') {throw "Wait failed $($result.error)"}
+                Write-Host "Delayed control $($result.wait | ConvertTo-Json -Compress)"
+                if ($TimerOnly -and ($result.wait.events -ne 0 -or $result.wait.wake -ne 'timer')) {throw 'Timer fallback failed'}
+                if (!$TimerOnly -and $result.wait.events -lt 1) {throw 'No change notifications received'}
+                if ((Send-Web @{op='scan';wait_for='Duplicate'}).error -ne 'ambiguous_label') {throw 'Duplicate allowed'}
+                $worker.StandardInput.WriteLine('{"op":"scan","wait_for":"Missing","timeout_ms":5000}')
+                Start-Sleep -Milliseconds 180
+                $timer=[Diagnostics.Stopwatch]::StartNew()
+                [IO.File]::WriteAllText("$env:ACU_HOME/rust-session/cancel",'esc')
+                if (!$worker.WaitForExit(2000)) {throw 'Cancel failed'}
+                Write-Host "Wait cancelled, worker exit $($timer.ElapsedMilliseconds) ms"
                 return
             } elseif ($Physical) {
                 $s=Send-Web @{op='scan'}
@@ -252,13 +290,22 @@ try {
             } else {
             $pairs=[Collections.Generic.List[object]]::new()
             foreach ($labels in @(@('Run test','Complete'),@('Check link','Visited'))) {
-                for ($j=0;$j -lt $Rounds;$j++) {$pairs.Add(@($labels[$j%2],$labels[1-$j%2]))}
+                for ($j=0;$j -lt $Rounds;$j++) {
+                    $index=if ($ReadOnly) {0} else {$j%2}
+                    $pairs.Add(@($labels[$index],$labels[1-$index]))
+                }
             }
             foreach ($pair in $pairs) {
                 $scan=Send-Web @{op='scan'}
                 if (!$scan.ok) {throw $scan.error}
                 $row=$scan.controls | Where-Object {$_[2] -eq $pair[0]}
-                if (!$row -or $scan.controls.Count -ne 2) {throw 'Incorrect selection'}
+                if (!$row -or $scan.controls.Count -ne $(if ($Dense) {40} else {2})) {throw "Incorrect selection $($scan.controls.Count)"}
+                if ($Dense) {
+                    if (!$scan.partial) {throw 'Truncation missing'}
+                    foreach ($idx in 2..39) {
+                        if ($scan.controls[$idx][2] -cne "Item $idx") {throw "Incorrect order at $idx"}
+                    }
+                }
                 $req=@{op='invoke';observation_id=$scan.observation_id;index=$row[0];text='wrong';expect=$pair[1]}
                 if ((Send-Web $req).error -ne 'stale_observation') {throw 'Wrong label accepted'}
                 if ($ReadOnly) {continue}

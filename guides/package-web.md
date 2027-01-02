@@ -30,7 +30,7 @@ $main = 'C:\Slidehand'
 pwsh -NoProfile -File .\host-0.4.4.ps1 -LegacyMain $main -Window 123
 ```
 
-**主包 0.4.5** 首次接入时把本包的 `web-live.ps1` 放在主包的 `lab-web\web-live.ps1`，然后使用主包入口。
+**带配套控制器的主包** 首次接入时把本包的 `web-live.ps1` 放在主包的 `lab-web\web-live.ps1`，然后使用主包入口。早期主包可能未登记新版脚本，此时会返回 `lab_incompatible`，请使用配套版本。
 
 ```powershell
 pwsh -NoProfile -File "$main\cu.ps1" lab --window 123

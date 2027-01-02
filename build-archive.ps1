@@ -1,10 +1,10 @@
-function Write-PluginArchive([string]$platform,[hashtable]$entries,[string]$release,[string]$product='slidehand-lab') {
+function Write-PluginArchive([string]$platform,[hashtable]$entries,[string]$release,[string]$product='slidehand-lab',[string]$OutputDirectory=$PSScriptRoot) {
     if ($product -eq 'slidehand-lab' -and $platform -in @('win-x64', 'macos-source')) {
         $license = Get-Item -LiteralPath "$PSScriptRoot/LICENSE" -ErrorAction Stop
         if (!$license.Length) { throw 'Empty Slidehand LICENSE' }
         $entries['LICENSE'] = $license.FullName
     }
-    $dst = Join-Path $PSScriptRoot "$product-$release-$platform.zip"
+    $dst = Join-Path $OutputDirectory "$product-$release-$platform.zip"
     $tmp = "$dst.$([guid]::NewGuid().ToString('N')).tmp"
     try {
         $z = [IO.Compression.ZipFile]::Open($tmp,[IO.Compression.ZipArchiveMode]::Create)

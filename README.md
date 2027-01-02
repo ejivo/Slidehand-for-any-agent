@@ -16,7 +16,9 @@
 
 ## 从源码构建
 
-准备 Rust MSVC 工具链和 Windows SDK，在分支源码根目录运行 `.\build-web.ps1 -MainArchive .\slidehand-0.4.5-win-x64.zip`，生成扩展 ZIP 和 SHA-256 清单。构建时从可信的 0.4.5 主包提取控制器，运行时最低支持 0.4.4。
+准备 Rust MSVC 工具链、Windows SDK 和 PowerShell 7.4。先在同级主仓库执行 `.\build-native.ps1 -WindowsOnly -Preview`，再在本仓库执行 `.\build-web.ps1 -Preview`。两边的预演产物分别写入各自的 `native/target/preview`。正式构建时去掉两边的 `-Preview`。仓库不在同级目录时，使用 `-MainArchive` 指向可信的配套主包 ZIP。
+
+构建需要主包控制器的 `trustedProviderHashes` 清单包含当前网页脚本。脚本经人工审查后，以去掉 CR 的 UTF-8 内容计算 SHA-256，登记在主仓库的 `lab-host.ps1`，再构建主包。未经登记的脚本无法通过构建和运行时校验。原版 0.4.4 使用随包兼容入口，其他版本请核对控制器与脚本是否配套。
 
 ## 历史实验 · 本地连续操作与控件树
 

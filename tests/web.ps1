@@ -1,9 +1,11 @@
-param([ValidateSet('Edge','Electron','Code')][string]$Engine='Edge',[switch]$ReadOnly,[switch]$ReuseFixture,[switch]$Managed)
+param([ValidateSet('Edge','Electron','Code')][string]$Engine='Edge',[switch]$ReadOnly,[switch]$ReuseFixture,[switch]$Managed,[switch]$TreeOnly)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 . "$PSScriptRoot/lab-rpc.ps1"
 $folder="$root/native/target/web-$([guid]::NewGuid().ToString('N'))"
-& "$PSScriptRoot/addon.ps1" -Destination $folder
+if ($TreeOnly -and ($Managed -or $ReuseFixture -or $Engine -ne 'Edge')) {throw 'TreeOnly requires an isolated Edge fixture'}
+if (!$TreeOnly) {& "$PSScriptRoot/addon.ps1" -Destination $folder}
+[void][IO.Directory]::CreateDirectory($folder)
 $profileDir=Join-Path $folder 'profile'
 if ($ReuseFixture -and $Engine -eq 'Edge') { $profileDir=Join-Path $root 'native/target/edge-fixture-profile' }
 [void][IO.Directory]::CreateDirectory($profileDir)
@@ -69,6 +71,20 @@ try {
     $report | Select-String 'nodes=|WEB_SPARSE'
     if ($LASTEXITCODE){throw 'UIA fixture failed'}
     $sparse=$report -match 'WEB_SPARSE'
+    if ($TreeOnly) {
+        if (!$sparse) {Write-Host 'Rust tree verified';return}
+        Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+        $node=[Windows.Automation.AutomationElement]::FromHandle([IntPtr]$window)
+        if ($node.Current.ProcessId -ne $proc.Id) {throw 'fixture_changed'}
+        foreach ($label in 'LabOpen','LabAddress','LabDuplicate') {
+            $filter=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$label)
+            $matchesUi=$node.FindAll([Windows.Automation.TreeScope]::Descendants,$filter)
+            $count=if ($label -eq 'LabDuplicate') {2} else {1}
+            if ($matchesUi.Count -ne $count) {throw "Rust tree sparse and PowerShell UIA missing $label"}
+        }
+        Write-Warning 'Rust tree sparse. PowerShell UIA verified the same Edge window.'
+        return
+    }
     if (!$sparse -and ($ReadOnly -or $Engine -eq 'Code')){return}
     $info=[Diagnostics.ProcessStartInfo]::new("$folder/cu.exe",'mcp')
     $info.UseShellExecute=$false
@@ -126,5 +142,13 @@ try {
     if ($client -and !$client.HasExited){$client.StandardInput.Close();if (!$client.WaitForExit(5000)){$client.Kill()}}
     if ($proc -and !$proc.HasExited){[void]$proc.CloseMainWindow();if (!$proc.WaitForExit(3000)){$proc.Kill($true)}}
     $env:ACU_HOME=$old
+    if ($TreeOnly -and (Test-Path -LiteralPath $folder)) {
+        $dir=Get-Item -LiteralPath $folder
+        $base=(Resolve-Path -LiteralPath "$root/native/target").Path
+        if ($dir.Parent.FullName -eq $base -and !$dir.LinkType -and $dir.Name -cmatch '^web-[0-9a-f]{32}$') {
+            try {Remove-Item -LiteralPath $dir.FullName -Recurse -Force}
+            catch {Write-Warning "Fixture in use: $folder"}
+        }
+    }
     if ($task -and (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue)){Unregister-ScheduledTask -TaskName $task -Confirm:$false}
 }

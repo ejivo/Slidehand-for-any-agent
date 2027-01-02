@@ -6,3 +6,24 @@
 <button disabled>Disabled</button>
 <input type=password aria-label="PIN">
 <a href="#success" onclick="this.textContent=this.textContent==='Visited'?'Check link':'Visited'">Check link</a>
+<script>
+if (location.search === '?dense') {
+  document.body.style.cssText = 'padding:8px;display:grid;grid-template-columns:repeat(6,1fr)';
+  for (let i = 2; i < 52; i++) {
+    const button = document.createElement('button');
+    button.textContent = 'Item ' + i;
+    document.body.append(button);
+  }
+  for (const node of document.querySelectorAll('button,a,input')) {
+    node.style.cssText = 'font:14px Arial;padding:2px;margin:2px;min-width:0;height:26px';
+  }
+  document.querySelector('button').addEventListener('click', () => {
+    const buttons = document.querySelectorAll('button');
+    setTimeout(() => { buttons[49].textContent = 'Loading'; }, 130);
+    setTimeout(() => {
+      buttons[49].textContent = '加载完成';
+      buttons[47].textContent = buttons[48].textContent = 'Duplicate';
+    }, 650);
+  }, { once:true });
+}
+</script>

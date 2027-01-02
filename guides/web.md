@@ -1,10 +1,50 @@
 # 当前页面的浏览器操作实验
 
+## 单次扫描批量取值
+
+源码实验入口 `web-cached.ps1` 依赖已启动的普通权限主包 CLI 会话，限前台窗口。沿用下文独立进程的请求格式，扫描时使用 Windows UI Automation 的 CacheRequest 批量获取按钮和链接属性，单次扫描内有效。执行前重新读取文档、标签、运行时标识、位置和命中目标。直接执行仅支持 UIA。主包调度和正式包继续使用原有的 `web-live.ps1`。
+
+在 Lab 源码根目录对照测试，分别运行以下命令。密集页核验前 40 个结果、顺序和截断标记，首轮计时包含启动开销。
+
+```powershell
+$main = '../Slidehand-for-any-agent/slidehand-0.4.8-win-x64.zip'
+./tests/web-current.ps1 -MainZip $main -Accessible -Dense -ReadOnly -Rounds 12
+./tests/web-current.ps1 -MainZip $main -Accessible -Dense -ReadOnly -Rounds 12 -Cached
+./tests/web-current.ps1 -MainZip $main -Accessible -Cached -Chinese
+```
+
+用当前前台浏览器的实际窗口编号替换 123。一次只启动一个执行器。
+
+```powershell
+pwsh -NoProfile -File ./web-cached.ps1 -Main 'C:\Slidehand' -Window 123
+```
+
+## 等待控件出现
+
+仅限源码实验入口 `web-cached.ps1`。在同一目录保留 `WebChangeSignal.cs` 和 `web-live.ps1`。向运行中的实验入口发送一行 JSON。
+
+```json
+{"op":"scan","wait_for":"加载完成","timeout_ms":1500}
+```
+
+先按完整名称查询可见、可用且支持调用的按钮或链接。目标存在时立即返回，目标缺失时订阅当前窗口的 UIA 结构、名称、启用和可见性变化。订阅后立即复查，事件只唤醒等待，仍需查询确认。没有通知时约每 150 毫秒检查一次。等待结束释放监听器。普通 scan 和 invoke 不启用事件订阅。
+
+返回的 `controls` 只含唯一目标，`partial=true`，可用新的 `observation_id` 和索引 0 单独发起 invoke。wait 中的 checks、events、ms、wake 分别表示查询次数、事件唤醒次数、等待耗时和最后一次查询的触发来源。计数不包含被合并的事件。
+
+名称区分大小写，最长 160 字符。等待预算为 0 至 5000 毫秒，默认 1500，0 只检查一次。同步 UIA 调用可能使实际耗时稍长。超时返回 `target_timeout`，同名冲突返回 `ambiguous_label`。每次 scan 都会使上次的观察编号失效。发生取消时停止整个任务。
+
+用隔离的本地 Edge 页面复测。第二条命令禁用事件以检查定时兜底。
+
+```powershell
+./tests/web-current.ps1 -MainZip $main -Accessible -EventWait
+./tests/web-current.ps1 -MainZip $main -Accessible -EventWait -TimerOnly
+```
+
 ## Lab 0.2.1 的主包调度
 
 主包 0.4.4 在 Lab 解压目录运行 `pwsh -NoProfile -File .\host-0.4.4.ps1 -LegacyMain 'C:\Slidehand' -Window 123`，后台只读时追加 `-ReadOnlyPid 456`。替换主包路径和窗口、进程编号。此入口只接受 0.4.4。
 
-主包 0.4.5 将 Lab 的 `web-live.ps1` 放入主包的 `lab-web` 子目录。启动主包 CLI 会话后，用 PowerShell 7.4 或更高版本运行以下命令。123 需换成前台浏览器窗口编号。
+将配套 Lab 的 `web-live.ps1` 放入主包的 `lab-web` 子目录。主包控制器必须已登记该脚本的 SHA-256。启动主包 CLI 会话后，用 PowerShell 7.4 或更高版本运行以下命令。123 需换成前台浏览器窗口编号。
 
 ```powershell
 pwsh -NoProfile -File .\cu.ps1 lab --window 123
@@ -23,7 +63,7 @@ pwsh -NoProfile -File .\cu.ps1 lab --window 123
 
 后台读取需追加 `--read-only-pid 456`，将 456 换成目标进程编号。此时只接受 `{"op":"read","pin":true}`。下文旧版独立入口仍支持单步 UIA，键鼠和连续操作需要主包入口。
 
-构建后在 Lab 源码目录或解压目录运行以下测试。默认使用同级主仓库的原版 0.4.4 压缩包，可用 `-MainZip` 指定 0.4.5 压缩包。脚本使用隔离的 Edge 访客窗口，键鼠测试会移动光标并发送按键。
+构建后在 Lab 源码目录或解压目录运行以下测试。默认使用同级主仓库的原版 0.4.4 压缩包，可用 `-MainZip` 指定配套主包的预演 ZIP。脚本使用隔离的 Edge 访客窗口，键鼠测试会移动光标并发送按键。
 
 ```powershell
 pwsh -NoProfile -File tests/web-current.ps1 -Controller -Chain -Managed -Rounds 2 -Escape
@@ -124,5 +164,7 @@ $id = 123 # 替换为实际的前台窗口编号。
 仅在操作获授权后移除 `--dry-run`。执行后重新扫描核实结果。结果不明时禁止重复操作，用户取消时立即停止。临时网页快照包含标签和窗口信息，保存在主包会话目录中。IA2 目前仅检测接口是否可用。
 
 ## Rust 命令行测试
+
+在源码目录执行 `.\tests\web.ps1 -TreeOnly` 可以独立检查 Edge 测试页，无需旧版安装包。Rust 只读到外层节点时会报告 `WEB_SPARSE`，随后用 PowerShell UIA 在同一窗口核对按钮、输入框和重名项。若仅第二条路径通过，不能据此认定 Rust 能完整解析该页面。日常网页操作使用 PowerShell 的 `web-live.ps1`。
 
 运行 `pwsh -File tests/web-current.ps1 -ReadOnly` 进行预检。省略 `-ReadOnly` 会尝试在本地 Edge 测试页执行输入。测试使用临时访客配置。初次测试中 UIA 返回访问被拒绝，OCR 预检通过，Windows 拦截了物理输入。Rust 路径的 UIA 调用和实际点击仍未验证。

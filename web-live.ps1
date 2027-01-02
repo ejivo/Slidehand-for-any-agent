@@ -105,6 +105,48 @@ function Assert-InputMode($mode) {
     if ($mode -isnot [string] -or $mode -cnotin 'auto','uia','mouse','enter','space') {throw 'invalid_input'}
     if (!$ProviderOnly -and $mode -notin 'auto','uia') {throw 'main_controller_required'}
 }
+function Get-ActionTick {
+    if ([IO.File]::Exists("$dir/last-action")) {return [long][IO.File]::ReadAllText("$dir/last-action")}
+    return 0L
+}
+function Get-CurrentDocument($prior) {
+    $doc=Find-Document
+    if (!$doc -or (Get-Identity $doc) -ne $prior.doc -or $doc.Current.Name -cne $prior.title) {throw 'stale_observation'}
+    return $doc
+}
+function Test-VerifiedTransition($last,$gap,$navigation,$prior) {
+    $proof=$script:verified
+    if (!$proof -or $gap -ne 1000 -or $navigation -or $proof.navigation -or $prior.partial -or
+        $last -ne $proof.tick -or $prior.doc -ne $proof.doc -or $prior.title -cne $proof.title) {return $false}
+    $expected=$proof.target
+    $receipt=@($prior.keys | Where-Object {$_.name -ceq $expected.name})
+    if ($receipt.Count -ne 1 -or $receipt[0].key -ne $expected.key -or
+        $receipt[0].rect -ne $expected.rect) {return $false}
+    while ([Diagnostics.Stopwatch]::GetElapsedTime($last).TotalMilliseconds -lt 100) {
+        Assert-Session
+        Start-Sleep -Milliseconds 10
+    }
+    $doc=Get-CurrentDocument $prior
+    $items=@(Find-Label $doc $expected.name)
+    if ($items.Count -ne 1) {throw 'stale_observation'}
+    $live=Get-Target $items[0]
+    if (!$live -or $live.key -ne $expected.key -or $live.rect -ne $expected.rect -or
+        $live.name -cne $expected.name -or $live.role -ne $expected.role) {throw 'stale_observation'}
+    return $true
+}
+function Wait-ActionGap($last,$gap,$navigation,$prior,$target) {
+    if (!$last -or [Diagnostics.Stopwatch]::GetElapsedTime($last).TotalMilliseconds -ge $gap) {return $false}
+    if (Test-VerifiedTransition $last $gap $navigation $prior) {return $true}
+    if ($prior.partial) {
+        $doc=Get-CurrentDocument $prior
+        if (@(Find-Label $doc $target.name).Count -gt 1) {throw 'ambiguous_label'}
+    }
+    while ([Diagnostics.Stopwatch]::GetElapsedTime($last).TotalMilliseconds -lt $gap) {
+        Assert-Session
+        Start-Sleep -Milliseconds 20
+    }
+    return $false
+}
 function Invoke-LiveRequest($request) {
     if ($ReadOnlyPid -and ($request.op -isnot [string] -or $request.op -cne 'read' -or $request.pin -isnot [bool] -or !$request.pin)) {throw 'read_only'}
     Assert-Session
@@ -162,22 +204,11 @@ function Invoke-LiveRequest($request) {
     if ($navigation -and ($title -isnot [string] -or [string]::IsNullOrWhiteSpace($title) -or $title.Length -gt 512 -or $title -ceq $prior.title)) {throw 'invalid_destination'}
     if ($expected -isnot [string] -or [string]::IsNullOrWhiteSpace($expected) -or $expected.Length -gt 160) {throw 'expect_required'}
     $gap=[Math]::Clamp([int]($cfg.action_gap_ms ?? 1000),1000,5000)
-    if ([IO.File]::Exists("$dir/last-action")) {
-        $last=[long][IO.File]::ReadAllText("$dir/last-action")
-        if ($last -ne $script:verifiedTick -or $gap -gt 1000 -or $prior.doc -ne $script:verifiedDoc -or $target.key -ne $script:verifiedKey -or $target.name -cne $script:verifiedLabel) {
-            if ($prior.partial -and [Diagnostics.Stopwatch]::GetElapsedTime($last).TotalMilliseconds -lt $gap) {
-                $earlyDoc=Find-Document
-                if (!$earlyDoc -or (Get-Identity $earlyDoc) -ne $prior.doc -or $earlyDoc.Current.Name -cne $prior.title) {throw 'stale_observation'}
-                if (@(Find-Label $earlyDoc $target.name).Count -gt 1) {throw 'ambiguous_label'}
-            }
-            while ([Diagnostics.Stopwatch]::GetElapsedTime($last).TotalMilliseconds -lt $gap) {
-                Assert-Session
-                Start-Sleep -Milliseconds 20
-            }
-        }
-    }
-    $doc=Find-Document
-    if (!$doc -or (Get-Identity $doc) -ne $prior.doc -or $doc.Current.Name -cne $prior.title) {throw 'stale_observation'}
+    $gapClock=[Diagnostics.Stopwatch]::StartNew()
+    $last=Get-ActionTick
+    $early=Wait-ActionGap $last $gap $navigation $prior $target
+    $gapWait=$gapClock.ElapsedMilliseconds
+    $doc=Get-CurrentDocument $prior
     if (!$navigation -and @(Find-Label $doc $expected).Count) {throw 'already_ready'}
     $found=@(Find-Label $doc $target.name)
     if ($found.Count -ne 1) {throw 'ambiguous_label'}
@@ -192,8 +223,9 @@ function Invoke-LiveRequest($request) {
     }
     if (!$hit -or (Get-Identity $hit) -ne $live.key) {throw 'point_obstructed'}
     Assert-Session
+    if ($last -ne (Get-ActionTick)) {throw 'stale_observation'}
     $script:prior=$null
-    $script:verifiedTick=0
+    $script:verified=$null
     try {
         if ($ProviderOnly) {
             $route=Invoke-MainControl ($request.input ?? 'auto') $node $live
@@ -220,15 +252,9 @@ function Invoke-LiveRequest($request) {
                 $next=@(Find-Label $doc $expected)
                 if ($next.Count -eq 1 -and ($confirmed=Get-Target $next[0]) -and [string]::Equals($confirmed.name,$expected,[StringComparison]::Ordinal)) {
                     Assert-Session
-                    $script:verifiedKey=$confirmed.key
-                    $script:verifiedLabel=$expected
-                    $script:verifiedDoc=Get-Identity $doc
-                    if ($script:chainClock) {
-                        $script:verifiedTarget=$confirmed
-                        $script:verifiedTitle=$doc.Current.Name
-                    }
-                    $script:verifiedTick=$tick
-                    return @{ok=$true;verified=$true;label=$expected;input=$route;navigated=$navigation}
+                    $script:verified=@{tick=$tick;doc=(Get-Identity $doc);title=$doc.Current.Name
+                        target=$confirmed;navigation=$navigation}
+                    return @{ok=$true;verified=$true;label=$expected;input=$route;navigated=$navigation;early_ready=$early;gap_wait_ms=$gapWait}
                 }
             }
         } catch [ElementNotAvailableException] {
@@ -240,7 +266,7 @@ function Invoke-LiveRequest($request) {
 }
 function Start-LabWorker([scriptblock]$Dispatch) {
     $script:prior=$null
-    $script:verifiedTick=0
+    $script:verified=$null
     $script:pending=$null
     while (!$overlay.HasExited) {
         $line=$script:pending ?? [WebWindow]::ReadRequest()
