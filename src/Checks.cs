@@ -32,6 +32,12 @@ static class Checks
 
     public static async Task<int> Run(CancellationToken ct)
     {
+        var adaptive=new Config("sample.gguf",Reasoning:"auto",MaxReasoningTokens:128);
+        Require(Backend.ReviewBudget(adaptive,2,200)==24 &&
+            Backend.ReviewBudget(adaptive,5,800)==48 &&
+            Backend.ReviewBudget(adaptive,12,1600)==96 &&
+            Backend.ReviewBudget(adaptive with {MaxReasoningTokens=12},8,2000)==12 &&
+            Backend.ReviewBudget(adaptive with {Reasoning="low"},1,150)==128,"review_budget");
         await CheckStages(ct);
         await CheckColorRouting(ct);
         static Task<int> Select(string _,int count,CancellationToken ct)=>Task.FromResult(2);

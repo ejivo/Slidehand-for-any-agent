@@ -1,6 +1,8 @@
 #requires -Version 7.4
 param(
-    [string]$MainZip="$PSScriptRoot/../../Slidehand-for-any-agent/slidehand-0.4.9-win-x64.zip",
+    [switch]$Gpu,
+    [switch]$ReleasedHost,
+    [string]$MainZip="$PSScriptRoot/../../Slidehand-for-any-agent/slidehand-0.5.0-win-x64.zip",
     [string]$LabRoot="$PSScriptRoot/../../Slidehand-Windows-Public",
     [string]$Controller="$PSScriptRoot/../../Slidehand-for-any-agent/lab-host.ps1",
     [ValidateSet('web','choice','navigation','exact','named','visual','visual-auto','visual-match','visual-fast')][string]$Scene='web',
@@ -11,7 +13,11 @@ $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $LabRoot=(Get-Item -LiteralPath $LabRoot).FullName
 $EdgePath=(Get-Item -LiteralPath $EdgePath).FullName
-$main="$root/target/fixture/main"
+$main="$root/target/fixture/main-$((Get-FileHash $MainZip).Hash.Substring(0,16))"
+if ($ReleasedHost) {
+    $main+='-released'
+    $Controller=$null
+}
 if (!(Test-Path -LiteralPath "$main/cu.exe")) {
     Expand-Archive -LiteralPath $MainZip -DestinationPath $main
 }
@@ -20,13 +26,20 @@ Copy-Item -LiteralPath "$LabRoot/web-live.ps1" -Destination "$main/lab-web/web-l
 if ($Controller) {Copy-Item -LiteralPath $Controller -Destination "$main/lab-host.ps1" -Force}
 $cu="$main/cu.exe"
 $prev=$env:ACU_HOME
-$env:ACU_HOME="$root/target/fixture/state"
+$env:ACU_HOME=if ($Gpu) {"$root/target/fixture/state-gpu"} else {"$root/target/fixture/state"}
 $fixture=(Resolve-Path -LiteralPath "$root/target/fixture").ProviderPath
 $profilePath=Join-Path $fixture "guest-$([guid]::NewGuid().ToString('N'))"
 $started=$false
 $edge=$null
 Push-Location $root
 try {
+    if ($Gpu) {
+        $version=(Get-Content -Raw "$main/package-files.json"|ConvertFrom-Json).gpu_version
+        $addon=Join-Path (Split-Path $MainZip) "slidehand-$version-win-x64-gpu.zip"
+        Expand-Archive -LiteralPath $addon -DestinationPath $main -Force
+        $check=& $cu config set --gpu-ocr on | ConvertFrom-Json
+        if (!$check.ok) {throw 'gpu_self_test_failed'}
+    }
     $file=switch -Wildcard ($Scene) {
         'navigation' {"$LabRoot/tests/web-list.html"}
         'visual*' {"$PSScriptRoot/vision-page.html"}
@@ -35,7 +48,7 @@ try {
     $page=[uri]::new((Get-Item -LiteralPath $file).FullName)
     if ($Scene -eq 'visual-auto') {$page=[uri]::new($page.AbsoluteUri+'?swap')}
     if ($Scene -eq 'visual-match') {$page=[uri]::new($page.AbsoluteUri+'?match')}
-    $flags=@("--user-data-dir=`"$profilePath`"",'--guest','--no-first-run','--no-default-browser-check','--force-renderer-accessibility',"--app=$($page.AbsoluteUri)")
+    $flags=@("--user-data-dir=`"$profilePath`"",'--guest','--no-first-run','--no-default-browser-check','--force-renderer-accessibility','--window-size=960,640','--window-position=60,60',"--app=$($page.AbsoluteUri)")
     $edge=Start-Process -FilePath $EdgePath -ArgumentList $flags -PassThru
     for ($i=0; $i -lt 60; $i++) {
         $win=(& $cu windows | ConvertFrom-Json).windows | Where-Object { $_.pid -eq $edge.Id -and $_.title -like '*Slidehand Lab Web Fixture*' } | Select-Object -First 1
@@ -60,7 +73,20 @@ try {
         $testTask="$profilePath/visual-auto.json"
         $auto | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $testTask -Encoding utf8
     }
-    $result=& "$root/run-lab.ps1" -Task $testTask -Main $main -Window $win.id | ConvertFrom-Json -AsHashtable
+    $result=& "$root/run-lab.ps1" -Task $testTask -Main $main -Window $win.id -CompareOcr:$Gpu | ConvertFrom-Json -AsHashtable
+    if ($Gpu -and $result.status -eq 'done' -and $result.timing.ocr_backend -ne 'winrt+directml') {throw 'gpu_not_used'}
+    if ($result.reason -eq 'point_obstructed') {
+        Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+        $uia=[Windows.Automation.AutomationElement]
+        $rootNode=$uia::FromHandle([IntPtr]$win.id)
+        $condition=[Windows.Automation.PropertyCondition]::new($uia::ControlTypeProperty,[Windows.Automation.ControlType]::Button)
+        foreach ($b in $rootNode.FindAll([Windows.Automation.TreeScope]::Descendants,$condition)) {
+            if ($b.Current.Name -notin '红色','蓝色') {continue}
+            $box=$b.Current.BoundingRectangle
+            $hit=$uia::FromPoint([Windows.Point]::new($box.X+$box.Width/2,$box.Y+$box.Height/2))
+            Write-Host "target=$box owner=$($b.Current.ProcessId) hit=$($hit.Current.ProcessId) type=$($hit.Current.ControlType.ProgrammaticName)"
+        }
+    }
     if ($Scene -like 'visual*') {
         # The page records the computed background after the first click only.
         $result['fixture_hit']='none'

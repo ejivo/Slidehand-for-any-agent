@@ -150,6 +150,16 @@ sealed class ModelPool(Config config)
     sealed class RuntimeSession : IDisposable {
         readonly Children job=new();
         Backend? model;
+        EventWaitHandle? reservation;
+        static EventWaitHandle Reserve(Config cfg) {
+            using var user=WindowsIdentity.GetCurrent();
+            var id=Digest($"{user.User?.Value}|{cfg.Model.ToUpperInvariant()}");
+            var lease=new EventWaitHandle(false,EventResetMode.ManualReset,
+                @"Local\slidehand-ai-weight-"+id,out bool created);
+            if(created) return lease;
+            lease.Dispose();
+            throw new IOException("model_in_use_elsewhere");
+        }
         string? key;
         long last=Stopwatch.GetTimestamp();
         public TimeSpan Remaining=>TimeSpan.FromSeconds(model==null?10:IdleSeconds)-Stopwatch.GetElapsedTime(last);
@@ -158,7 +168,8 @@ sealed class ModelPool(Config config)
             var active=model;
             model=null;
             key=null;
-            active?.Dispose();
+            try { active?.Dispose(); }
+            finally { reservation?.Dispose(); reservation=null; }
         }
         public void Dispose() {
             try { Unload(); } finally { job.Dispose(); }
@@ -173,7 +184,7 @@ sealed class ModelPool(Config config)
                 (req.Prompt is not {Length:>0 and <=65536} || req.Count is <1 or >16))
                 throw new InvalidDataException("invalid_inference_request");
             if(req.Image!=null)
-                Frame.Read(JsonSerializer.SerializeToElement(req.Image,Wire.Json),req.Image.ObservationId);
+                req.Image.Validate(req.Image.ObservationId);
             bool reused=model!=null && key==req.Key && model.Alive;
             long readyMs=0,warmupMs=0;
             if(!reused) {
@@ -181,8 +192,9 @@ sealed class ModelPool(Config config)
                 if (Fingerprint(cfg)!=req.Key) throw new InvalidDataException("model_config_changed");
                 Unload();
                 var watch=Stopwatch.StartNew();
-                model=new Backend(job,cfg);
                 try {
+                    reservation=Reserve(cfg);
+                    model=new Backend(job,cfg);
                     await model.Ready(ct);
                     readyMs=watch.ElapsedMilliseconds;
                     watch.Restart();
@@ -192,6 +204,7 @@ sealed class ModelPool(Config config)
                 key=req.Key;
                 last=Stopwatch.GetTimestamp();
             }
+            if(req.Op=="prepare") last=Stopwatch.GetTimestamp();
             int? choice=null;
             if(req.Op=="infer") {
                 using var run=CancellationTokenSource.CreateLinkedTokenSource(ct);

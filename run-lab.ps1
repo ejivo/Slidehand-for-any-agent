@@ -2,7 +2,7 @@
 using namespace System.Windows.Automation
 param([Parameter(Mandatory)][string]$Task,[Parameter(Mandatory)][string]$Main,
       [Parameter(Mandatory)][long]$Window,
-      [ValidateSet('auto','required','off')][string]$Vision='auto')
+      [ValidateSet('auto','required','off')][string]$Vision='auto',[switch]$CompareOcr)
 $ErrorActionPreference='Stop'
 $total=[Diagnostics.Stopwatch]::StartNew()
 $active=$null
@@ -10,6 +10,7 @@ $timing=[ordered]@{active_ms=$null;initial_scan_ms=$null;decisions_ms=@();tokens
 $result=$null
 $timing.early_ready=@()
 $timing.gap_wait_ms=@()
+$timing.scan_retries=0
 $completed=0
 $mainRoot=(Get-Item -LiteralPath $Main).FullName
 $state=if($env:ACU_HOME){$env:ACU_HOME}else{Join-Path $mainRoot '.acu-state'}
@@ -128,17 +129,38 @@ function Convert-WindowFrame([string]$path,$meta,[string]$stamp,$controls,$targe
     $original=[Drawing.Image]::FromFile($path)
     try {
         if ($original.Width -ne $meta.width -or $original.Height -ne $meta.height) {throw 'frame_size_changed'}
+        $source=[Drawing.Rectangle]::new(0,0,$original.Width,$original.Height)
+        if ($targets -and ($mission.pixel_only -or $mission.focus_buttons)) {
+            $boxes=@(Convert-ControlRegions $controls $targets $meta $original.Width $original.Height)
+            if ($boxes.Count -gt 0 -and $boxes.Count -eq $mission.allowed.Count) {
+                $left=$original.Width
+                $top=$original.Height
+                $right=$bottom=0
+                foreach ($box in $boxes) {
+                    $left=[Math]::Min($left,[int]$box.x)
+                    $top=[Math]::Min($top,[int]$box.y)
+                    $right=[Math]::Max($right,[int]($box.x+$box.width))
+                    $bottom=[Math]::Max($bottom,[int]($box.y+$box.height))
+                }
+                $source=[Drawing.Rectangle]::FromLTRB($left,$top,$right,$bottom)
+                $meta=@{width=$source.Width;height=$source.Height;origin_x=$meta.origin_x+$left;origin_y=$meta.origin_y+$top}
+            }
+        }
+        if (!$targets -and [Math]::Max($original.Width,$original.Height) -le 1280 -and
+            ([IO.FileInfo]$path).Length -le 256KB) {
+            return @{observation_id=$stamp;mime='image/png';data=[Convert]::ToBase64String([IO.File]::ReadAllBytes($path))}
+        }
         foreach ($edge in 1280,896) {
-            $scale=[Math]::Min(1.0,$edge/[Math]::Max($original.Width,$original.Height))
-            $w=[Math]::Max(1,[int]($original.Width*$scale))
-            $h=[Math]::Max(1,[int]($original.Height*$scale))
+            $scale=[Math]::Min(1.0,$edge/[Math]::Max($source.Width,$source.Height))
+            $w=[Math]::Max(1,[int]($source.Width*$scale))
+            $h=[Math]::Max(1,[int]($source.Height*$scale))
             $buffer=[IO.MemoryStream]::new()
             $resized=$graphics=$null
             try {
                 $resized=[Drawing.Bitmap]::new($w,$h)
                 $graphics=[Drawing.Graphics]::FromImage($resized)
                 $graphics.InterpolationMode=[Drawing.Drawing2D.InterpolationMode]::HighQualityBilinear
-                $graphics.DrawImage($original,0,0,$w,$h)
+                $graphics.DrawImage($original,[Drawing.Rectangle]::new(0,0,$w,$h),$source,[Drawing.GraphicsUnit]::Pixel)
                 $resized.Save($buffer,[Drawing.Imaging.ImageFormat]::Jpeg)
                 if ($buffer.Length -le 1MB) {
                     $image=@{observation_id=$stamp;mime='image/jpeg';data=[Convert]::ToBase64String($buffer.GetBuffer(),0,[int]$buffer.Length)}
@@ -176,9 +198,10 @@ function Get-BoundFrame($snapshot,[string]$stamp,$controls,$targets) {
 }
 function Read-WindowSnapshot {
     # --no-text already bypasses OCR and UIA. The main package rejects --fast with it.
-    $capture=Open-LocalWorker "$mainRoot/cu.exe" @('snapshot','--window',"$Window",'--no-text')
+    $flag=if ($CompareOcr) {'--compare'} else {'--no-text'}
+    $capture=Open-LocalWorker "$mainRoot/cu.exe" @('snapshot','--window',"$Window",$flag)
     try {
-        $reply=Send-LocalRequest $capture $null 8000
+        $reply=Send-LocalRequest $capture $null $(if ($CompareOcr) {30000} else {8000})
         if (!$reply.ok) {throw ($reply.error.code ?? 'frame_unavailable')}
         $reply.state
     } finally {
@@ -186,21 +209,84 @@ function Read-WindowSnapshot {
         $capture.Dispose()
     }
 }
+function Confirm-Hit($scan,$cmd) {
+    $layout=Read-FrameLayout $scan
+    $nodes=@($layout.targets | Where-Object name -CEQ $cmd.text)
+    if ($nodes.Count -ne 1 -or !$nodes[0].enabled) {throw 'stale_observation'}
+    $box=$nodes[0]
+    $point=[Windows.Point]::new([int](($box.left+$box.right)/2),[int](($box.top+$box.bottom)/2))
+    # Chromium may return an earlier hit until the renderer answers.
+    $stable=0
+    foreach ($delay in 0,40,60,80) {
+        if ($delay) {Start-Sleep -Milliseconds $delay}
+        Assert-CurrentSession
+        $hit=[AutomationElement]::FromPoint($point)
+        for ($depth=0;$hit -and $depth -lt 12;$depth++) {
+            if (($hit.GetRuntimeId() -join ',') -ceq $box.key) {break}
+            $hit=[TreeWalker]::RawViewWalker.GetParent($hit)
+        }
+        if ($hit -and ($hit.GetRuntimeId() -join ',') -ceq $box.key) {
+            if (++$stable -ge 2) {return}
+        } else {$stable=0}
+    }
+    throw 'point_obstructed'
+}
+function Assert-OcrTarget($scan,$cmd) {
+    $layout=Read-FrameLayout $scan
+    $matchesNow=@($layout.targets | Where-Object name -CEQ $cmd.text)
+    if ($matchesNow.Count -ne 1) {throw 'ocr_target_missing'}
+    $box=$matchesNow[0]
+    if ($script:evidence -and $script:evidence.id -ceq $scan.observation_id -and
+        $script:evidence.age.ElapsedMilliseconds -lt 500 -and
+        $script:evidence.layout -ceq ($layout|ConvertTo-Json -Depth 5 -Compress)) {
+        $snapshot=$script:evidence.snapshot
+        $timing.ocr_reused=$true
+    } else {
+        $snapshot=Read-WindowSnapshot
+        $timing.ocr_reused=$false
+    }
+    $timing.ocr_backend=$snapshot.vision.ocr_backend
+    $meta=$snapshot.screenshot
+    if ($snapshot.window.id -ne $Window -or $snapshot.window.pid -ne $windowOwner.Id -or
+        !$snapshot.window.foreground -or $null -eq $meta.origin_x -or $null -eq $meta.origin_y -or
+        $snapshot.vision.ocr -cne 'ok') {throw 'ocr_unavailable'}
+    $after=Read-FrameLayout $scan
+    if (($layout|ConvertTo-Json -Depth 5 -Compress) -cne ($after|ConvertTo-Json -Depth 5 -Compress)) {throw 'stale_frame'}
+    $found=$false
+    foreach ($item in @($snapshot.vision.buttons)+@($snapshot.vision.text)) {
+        if ($item.center.Count -ne 2) {continue}
+        $x=$item.center[0]+$meta.origin_x
+        $y=$item.center[1]+$meta.origin_y
+        if ($x -lt $box.left -or $x -ge $box.right -or $y -lt $box.top -or $y -ge $box.bottom) {continue}
+        if ($item.source -eq 'conflict' -or $item.low_contrast) {throw 'ocr_conflict'}
+        if ($item.text -ceq $cmd.text) {$found=$true}
+    }
+    if (!$found) {throw 'ocr_unverified'}
+}
 function Add-ScanImage($scan) {
     if (!$timing.vision -or !$scan.ok) {return}
     $watch=[Diagnostics.Stopwatch]::StartNew()
     try {
         Assert-CurrentSession
-        $layout=if ($mission.goal -match '背景|底色|颜色|色块|[红橙黄绿青蓝紫粉黑白灰棕]色|\b(background|colou?r|red|green|blue|yellow)\b') {
+        $layout=if ($CompareOcr -or $mission.goal -match '背景|底色|颜色|色块|[红橙黄绿青蓝紫粉黑白灰棕]色|\b(background|colou?r|red|green|blue|yellow)\b') {
             Read-FrameLayout $scan
         }
         $snapshot=Read-WindowSnapshot
+        if ($CompareOcr -and $layout) {
+            $script:evidence=@{id=$scan.observation_id;age=[Diagnostics.Stopwatch]::StartNew()
+                snapshot=$snapshot;layout=($layout|ConvertTo-Json -Depth 5 -Compress)}
+        }
         Assert-CurrentSession
         if ($layout) {
             $after=Read-FrameLayout $scan
             if (($layout | ConvertTo-Json -Depth 5 -Compress) -cne ($after | ConvertTo-Json -Depth 5 -Compress)) {throw 'stale_frame'}
         }
         $scan.image=Get-BoundFrame $snapshot $scan.observation_id $scan.controls $layout.targets
+        if ($snapshot.page.id) {
+            $scan.window_scope="$sessionId-$($windowOwner.Id)-$Window-$($snapshot.page.id)"
+            $timing.page_known=[bool]$snapshot.page.known
+        }
+        if ($CompareOcr) {$timing.ocr_backend=$snapshot.vision.ocr_backend}
         Assert-CurrentSession
         $data=$scan.image.data
         $timing.image_bytes+=[int](($data.Length/4)*3-($data.Length-$data.TrimEnd('=').Length))
@@ -271,17 +357,26 @@ function Send-LocalRequest($worker,$body,[long]$timeout) {
     Assert-CurrentSession
     $reply.Result | ConvertFrom-Json -AsHashtable
 }
+function Read-LiveScan($worker) {
+    $read=Send-LocalRequest $worker @{op='scan'} 8000
+    if (!$read.ok -and $read.error -ceq 'document_unavailable') {
+        Assert-CurrentSession
+        Start-Sleep -Milliseconds 60
+        Assert-CurrentSession
+        $timing.scan_retries++
+        $read=Send-LocalRequest $worker @{op='scan'} 8000
+    }
+    return $read
+}
 $lab=$null
 $agent=$null
 $sent=$false
 try {
     Assert-CurrentSession
-    if ($Vision -ne 'off') {Protect-ForegroundWindow}
+    Protect-ForegroundWindow
     $stage=[Diagnostics.Stopwatch]::StartNew()
     $lab=Open-LocalWorker 'pwsh' @('-NoProfile','-File',"$mainRoot/cu.ps1",'lab','--window',"$Window")
-    $scan=Send-LocalRequest $lab @{op='scan'} 8000
-    $timing.lab_start_scan_ms=$stage.ElapsedMilliseconds
-    if (!$scan.ok) {throw $scan.error}
+    $timing.lab_launch_ms=$stage.ElapsedMilliseconds
     $stage.Restart()
     if ($mission.Contains('require_image') -and $mission.require_image -isnot [bool]) {throw 'invalid_task'}
     if ($Vision -eq 'required') {$mission.require_image=$true}
@@ -300,11 +395,13 @@ try {
     $timing.vision=Resolve-VisionMode $mission $Vision $hello
     if ($timing.vision) {Add-Type -AssemblyName System.Drawing}
     $active=[Diagnostics.Stopwatch]::StartNew()
-    $scan=Send-LocalRequest $lab @{op='scan'} 8000
+    $scan=Read-LiveScan $lab
     $timing.initial_scan_ms=$active.ElapsedMilliseconds
+    $timing.lab_start_scan_ms=$timing.lab_launch_ms+$timing.initial_scan_ms
     if (!$scan.ok) {throw $scan.error}
     $request=@{op='begin';scan=$scan}
     for ($i=0; $i -le 24; $i++) {
+        $script:evidence=$null
         $choice=Send-StagedRequest $agent $request
         if ($choice.status -ne 'dispatch') {
             $result=$choice
@@ -315,6 +412,8 @@ try {
         if ($cmd.op -cne 'invoke' -or $cmd.input -cne 'uia' -or $cmd.observation_id -cne $scan.observation_id -or
             $rule.Count -ne 1 -or $cmd.index -lt 0 -or $cmd.index -ge $scan.controls.Count -or
             $scan.controls[$cmd.index][2] -cne $cmd.text) {throw 'unapproved_dispatch'}
+        if ($CompareOcr) {Assert-OcrTarget $scan $cmd}
+        Confirm-Hit $scan $cmd
         $sent=$true
         $stage.Restart()
         try { $receipt=Send-LocalRequest $lab $cmd 12000 }
@@ -326,7 +425,7 @@ try {
         $request=@{op='result';receipt=$receipt}
         if ($receipt.ok -and $receipt.verified -and $receipt.label -ceq $cmd.expect -and $receipt.label -cne $mission.done_when) {
             $stage.Restart()
-            try { $scan=Send-LocalRequest $lab @{op='scan'} 8000 }
+            try { $scan=Read-LiveScan $lab }
             finally { $timing.rescans_ms+=$stage.ElapsedMilliseconds }
             $request.scan=$scan
         }

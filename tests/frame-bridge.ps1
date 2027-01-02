@@ -51,6 +51,25 @@ try {
     $a=@{name='甲';role='Button';enabled=$true;left=-1770;top=120;right=-1470;bottom=270}
     $b=@{name='乙';role='Hyperlink';enabled=$true;left=-300;top=180;right=0;bottom=1170}
     $matched=Get-BoundFrame $snapshot 'lab-1' $controls @($b,$a)
+    & {
+        $mission=@{pixel_only=$true;allowed=@('甲')}
+        $cropped=Get-BoundFrame $snapshot 'lab-1' $controls @($a)
+        $region=$cropped.regions[0]
+        if ($region.index -ne 7 -or $region.x -ne 0 -or $region.y -ne 0 -or
+            $region.width -ne 300 -or $region.height -ne 150) {throw 'crop_projection'}
+        $timing=@{scan_retries=0}
+        $queue=[Collections.Queue]::new()
+        function Assert-CurrentSession {}
+        function Send-LocalRequest($worker,$body,$timeout) {
+            if ($body.op -ne 'scan') {throw 'unexpected_dispatch'}
+            $queue.Dequeue()
+        }
+        $queue.Enqueue(@{ok=$false;error='document_unavailable'})
+        $queue.Enqueue(@{ok=$true})
+        if (!(Read-LiveScan $null).ok -or $timing.scan_retries -ne 1) {throw 'retry_missing'}
+        $queue.Enqueue(@{ok=$false;error='stale_observation'})
+        if ((Read-LiveScan $null).error -ne 'stale_observation' -or $timing.scan_retries -ne 1) {throw 'unsafe_retry'}
+    }
     $first=$matched.regions[0]
     $second=$matched.regions[1]
     if ($matched.regions.Count -ne 2 -or $first.Count -ne 5 -or $first.index -ne 7 -or

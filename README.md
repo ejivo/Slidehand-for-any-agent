@@ -2,20 +2,20 @@
 
 **主智能体给出目标后，Windows 上的本地小模型可以根据网页变化决定下一步，减少逐次等待远端回复的时间。**
 
-**0.1.0-beta.2 · Windows x64**　[下载 Beta](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/local-ai-v0.1.0-beta.2) · [从源码验证](#从源码验证) · [热执行基线](BENCHMARK.md) · [压力测试](STRESS.md)
+**0.1.0-rc.1 · Windows x64**　[下载 RC](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/local-ai-v0.1.0-rc.1) · [从源码验证](#从源码验证) · [热执行基线](BENCHMARK.md) · [压力测试](STRESS.md)
 
 > [!IMPORTANT]
 > **模型选型提醒**
 >
 > 如果计划让模型结合截图判断界面，建议优先选择原生支持图文输入的多模态模型。纯文本模型也能运行，但在需要辨认图标、布局或控件状态时，仅靠文字摘要可能降低判断准确率。
 >
-> **Beta.2 支持按需补图与精确步骤匹配。** 使用视觉功能时，请自行准备兼容的模型与视觉投影文件。
+> **RC.1 支持按需补图与精确步骤匹配。** 使用视觉功能时，请自行准备兼容的模型与视觉投影文件。
 
-首次试用请下载发布页中的 `slidehand-local-ai-0.1.0-beta.2-win-x64.zip`，自行准备本地 GGUF。实际操作网页还需要 [Slidehand 主包](https://github.com/ejivo/Slidehand-for-any-agent/tree/main) 和 [Windows Lab](https://github.com/ejivo/Slidehand-for-any-agent/tree/experiment/windows-acceleration)。
+首次试用请下载发布页中的 `slidehand-local-ai-0.1.0-rc.1-win-x64.zip`，自行准备本地 GGUF。实际操作网页还需要 [Slidehand 主包](https://github.com/ejivo/Slidehand-for-any-agent/tree/main) 和 [Windows Lab](https://github.com/ejivo/Slidehand-for-any-agent/tree/experiment/windows-acceleration)。
 
 外部 Agent 给出目标、摘要和允许的动作。本地模型从当前可见的候选项中挑选一步，Lab 执行并核验，模型根据回执和新控件列表继续选择。遇到不确定的结果时，控制权交回外部 Agent。
 
-目前支持 Windows x64 上的 Chromium 前台网页、文本摘要、按钮和链接。Beta.2 可结合截图判断候选控件，动作范围仍由任务白名单限定。暂不支持任意桌面程序、输入密码或自动提权。实验组件独立运行，不会替换 Slidehand 主包或 Lab。
+目前支持 Windows x64 上的 Chromium 前台网页、文本摘要、按钮和链接。RC.1 可结合截图判断候选控件，动作范围仍由任务白名单限定。暂不支持任意桌面程序、输入密码或自动提权。实验组件独立运行，不会替换 Slidehand 主包或 Lab。
 
 ## 本地试用
 
@@ -32,9 +32,20 @@
 
 默认使用 `low`，思考预算和输出预算各为 64 个 Token。思考支持取决于模型及模板，可在配置中改为 `off`。内存中的历史提示缓存上限为 128 MiB，模型权重、当前上下文及 GPU 资源另计。内置推理器仅使用本机文件和本地套接字，不开放 TCP 端口。宿主应在会话结束时关闭标准输入。
 
-## Beta.2 图文配置
+## RC.1 执行选项
 
-以 Gemma 4 E2B IT 为例，自行从同一个兼容版本的模型仓库取得主模型和视觉投影 `mmproj-F16.gguf`。将它们放入 `models` 目录，在Beta.2 的 `config.json` 中填写实际路径。
+运行器只在开始决策和成功执行非末步后读取控件。文档暂不可用时等 60 毫秒再读一次。已发出的动作不自动重放。首次扫描计时现在包含等待 Lab 就绪的时间，比较版本时请同时记录总耗时。
+
+- 默认保留 `low`。配置 `"reasoning":"auto"` 时，仅对没有确定答案且不能补图的文本请求追加一次复核。按候选数和提示长度分配 24、48 或 96 个思考 token，受 `max_reasoning_tokens` 限制。具体模型是否支持思考由其对话模板决定。
+- `run-lab.ps1 -CompareOcr` 可在提交前核对按钮文字和位置。按主包现有配置使用系统 OCR 或已启用的 DirectML，检查 `timing.ocr_backend` 确认后端。无法核实时停止。独显冷启动可能需要几秒。此选项会采集窗口，即使模型视觉关闭也会本地核验。
+- `pixel_only` 和 `focus_buttons` 在边界完整时先裁剪再编码。启用页面记忆时，图片请求按窗口与当前页面指纹区分缓存。页面指纹不能代替实时核验。
+- 同一 Windows 用户会话内，模型池按 GGUF 绝对路径防止重复加载。不跨目录共享推理进程。出现 `model_in_use_elsewhere` 时可从原目录运行 `model-unload`，或等待五分钟自动卸载。
+
+开发测试先运行 `dotnet build -c Release` 和 `.\pack.ps1 -Preview`，再执行 `.\tests\model-lease.ps1`。运行 `.\tests\lab-smoke.ps1 -Scene visual-fast -Gpu` 会从与主包相同的目录加载对应 GPU ZIP，在隔离的测试配置中启用双路识别并操作独立 Edge 访客窗口。
+
+## RC.1 图文配置
+
+以 Gemma 4 E2B IT 为例，自行从同一个兼容版本的模型仓库取得主模型和视觉投影 `mmproj-F16.gguf`。将它们放入 `models` 目录，在RC.1 的 `config.json` 中填写实际路径。
 
 ```json
 {
@@ -76,7 +87,7 @@ ollama run gemma4:e2b
 
 脚本为当前任务开一条执行链，结束时关闭任务协调器和 Lab 子进程。主会话仍归调用方管理。按 Esc、会话变更或目标失焦时应停止操作。收到 `outcome_unknown` 时必须由宿主重新确认界面，不能自动重试。
 
-### Beta.2 模型驻留
+### RC.1 模型驻留
 
 首次使用模型时，`serve` 或需要推理的 `serve-task` 会启动本地推理进程，完成预热。最后一次推理结束后空闲 **300 秒** 自动卸载，查询状态不会续期。新任务可在有效期内复用同一份权重，跳过加载和预热。纯规则任务不启动模型。`demo` 单独运行，结束时立即退出。
 
@@ -93,7 +104,7 @@ dotnet .\bin\Release\net10.0-windows\slidehand-ai.dll model-unload
 
 任务包含 `goal`、`summary`、`allowed` 和 `done_when`。每个动作的 `text` 必须精确匹配唯一可见控件，`expect` 指定预期出现的控件，跨页时加 `expect_title`。用 `after` 指定必须已核验的前置动作，文字摘要本身不强制执行顺序。每个动作至多执行一次。压测中出现过白名单内选错按钮的情况。已知唯一目标时，只把该目标列入当前允许项。只允许已获得用户授权的动作，不要把不可逆操作交给模型自行判断。
 
-### Beta.2 阶梯执行
+### RC.1 阶梯执行
 
 单步任务优先检查能否精确匹配。其余任务按文字或图片判断。每一步仍须通过控件匹配、会话检查和执行回执核验。
 
@@ -115,11 +126,11 @@ dotnet .\bin\Release\net10.0-windows\slidehand-ai.dll model-unload
 
 要单独测试模型，可以设 `verify_with_model: true`，保留原图判色校验。只按底色选择且 `require_image: true` 时，可用 `focus_buttons: true` 试验裁图。模型看到候选框并集区域，最长边最多 512 像素。缩放后任何候选边长不足 16 像素时保留整图。核验和点击均使用原始观测。此项不会替代通用图标或复杂页面判断。
 
-`run-lab.ps1` 使用Beta.2  `serve-task`。第一行发送任务 JSON，运行器验证后绑定任务并返回 `ready`。后续 `begin` 只提交扫描，禁止替换任务。纯规则任务会跳过模型加载和预热，`model_loaded` 为假。需要模型时，推理器只生成受语法限制的候选整数，0 代表不操作，外部 JSON 回执协议不变。通用 `serve` 仍为多任务会话预热模型。
+`run-lab.ps1` 使用RC.1  `serve-task`。第一行发送任务 JSON，运行器验证后绑定任务并返回 `ready`。后续 `begin` 只提交扫描，禁止替换任务。纯规则任务会跳过模型加载和预热，`model_loaded` 为假。需要模型时，推理器只生成受语法限制的候选整数，0 代表不操作，外部 JSON 回执协议不变。通用 `serve` 仍为多任务会话预热模型。
 
 在 [精确步骤示例](examples/exact.json) 中，`"exact_steps":["Run test","Check link"]` 指向 `allowed` 内的两个动作。顺序中不能重复名称，前置动作必须排在依赖它的动作之前，只有最后一步的 `expect` 可以匹配 `done_when`。
 
-需要辨认颜色、布局或图标时，参照 [视觉示例](examples/visual.json) 设置 `"require_image":true`。此时图像校验优先于精确匹配，缺图时停止。以下选项仅适用于Beta.2  `run-lab.ps1`。
+需要辨认颜色、布局或图标时，参照 [视觉示例](examples/visual.json) 设置 `"require_image":true`。此时图像校验优先于精确匹配，缺图时停止。以下选项仅适用于RC.1  `run-lab.ps1`。
 
 | 参数 | 截图策略 |
 | --- | --- |
@@ -141,7 +152,7 @@ dotnet .\bin\Release\net10.0-windows\slidehand-ai.dll model-unload
 - `done` 表示核验通过，`handoff` 表示停止并交回。两者之后均可开始下一项任务。
 - `{"op":"cancel"}` 丢弃当前任务，`{"op":"stop"}` 或关闭标准输入结束进程。宿主应立即拦截取消后的待执行动作，不能依赖模型响应速度来处理急停。
 
-Beta.2 宿主可在 `ready` 返回 `vision:true` 且能够采集当前窗口时，给每次 `scan` 加上 `"can_image":true`。收到 `need_image` 后，核对返回的 `observation_id` 必须与当前扫描一致，再发送一次 `{"op":"image","image":{...}}`。不要重发原任务、回执或动作。每次观测最多补图一次，失焦、换窗或观测过期时停止。
+RC.1 宿主可在 `ready` 返回 `vision:true` 且能够采集当前窗口时，给每次 `scan` 加上 `"can_image":true`。收到 `need_image` 后，核对返回的 `observation_id` 必须与当前扫描一致，再发送一次 `{"op":"image","image":{...}}`。不要重发原任务、回执或动作。每次观测最多补图一次，失焦、换窗或观测过期时停止。
 
 也可直接在 `scan.image` 中附图。两种形式的图片对象都包含当前 `observation_id`、`mime` 和 `data`。支持 `image/jpeg`、`image/png`，`data` 只填原始 Base64，不传文件路径或 URL。每边最多 1280 像素，解码后文件最大 1 MiB。
 
@@ -152,13 +163,13 @@ Beta.2 宿主可在 `ready` 返回 `vision:true` 且能够采集当前窗口时�
 | 字段 | 含义 |
 | --- | --- |
 | `initial_scan_ms`、`rescans_ms` | 正式首扫和各次重扫 |
-| `tiers`、`images_ms`、`image_bytes` | Beta.2 各次判断的层级、截图与编码耗时、传入图片的字节数。精确匹配不计入模型决策次数。 |
+| `tiers`、`images_ms`、`image_bytes` | RC.1 各次判断的层级、截图与编码耗时、传入图片的字节数。精确匹配不计入模型决策次数。 |
 | `decisions_ms`、`tokens` | 每次模型往返时间和生成量 |
 | `prompt_ms`、`generation_ms` | 运行库报告的提示处理和生成耗时，已包含在决策时间内 |
 | `invocations_ms` | 执行、必要间隔及回执核验 |
 | `model_loaded`、`model_reused`、`model_pid` | 本任务是否接入模型、是否复用了模型和对应进程号。纯规则任务的 `model_start_ms` 只含工作进程启动与握手。 |
 | `pixel_ms`、`reused_regions`、`analyzed_regions` | 判色耗时及每次判色回执里的复用、重算区域数。 |
-| `early_ready`、`gap_wait_ms` | Beta.2  Lab 的各步提前放行标记和等待耗时。同页操作需复查上一条回执和当前控件，跨页仍保留动作间隔。 |
+| `early_ready`、`gap_wait_ms` | RC.1  Lab 的各步提前放行标记和等待耗时。同页操作需复查上一条回执和当前控件，跨页仍保留动作间隔。 |
 | `total_ms`、`ready_ms`、`warmup_ms` | 启动和生命周期诊断，不参与热执行排名 |
 
 ## 从源码验证
@@ -192,6 +203,6 @@ dotnet run -c Release --no-build -- test
 
 协议测试用模拟回执。`guard-pressure.ps1` 检查异常请求拦截与恢复。`vision.ps1` 用合成色块检验直接传图和按需补图，需有可用的视觉投影。`model-idle.ps1` 要求当前入口无已加载的实例，检查跨命令复用、状态查询和手动卸载。`-WaitExpiry` 会真实等待 5 分钟自动卸载。
 
-`lab-smoke.ps1` 和批量测试会打开独立 Edge 访客窗口并操作本地 HTML，需要未锁定的桌面。`exact` 应完成两步且不调用模型做选择，`visual` 要求加载视觉投影并根据截图选择蓝色按钮。默认读取相邻主包目录的 0.4.8 ZIP 和 Lab 源码，可用 `-MainZip` 和 `-LabRoot` 指定。每批会输出批次号，逐次记录在 `target/measurements.jsonl`。统计按场景汇总成功任务，单列未完成记录。P95 采用最近秩法，样本很少时接近最大值。
+`lab-smoke.ps1` 和批量测试会打开独立 Edge 访客窗口并操作本地 HTML，需要未锁定的桌面。`exact` 应完成两步且不调用模型做选择，`visual` 要求加载视觉投影并根据截图选择蓝色按钮。默认读取相邻主包目录的 0.5.0 ZIP 和 Lab 源码，可用 `-MainZip` 和 `-LabRoot` 指定。每批会输出批次号，逐次记录在 `target/measurements.jsonl`。统计按场景汇总成功任务，单列未完成记录。P95 采用最近秩法，样本很少时接近最大值。
 
 `pack.ps1` 仅打包程序、运行库、文档、许可说明、示例和接入脚本（含可选 Ollama 注册脚本）。不包含本机配置、主模型、视觉投影或测试日志。推理运行库的许可证见 `licenses/llama.cpp.txt` 和试用包中随附的第三方声明。

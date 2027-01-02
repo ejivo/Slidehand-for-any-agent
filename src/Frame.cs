@@ -15,13 +15,22 @@ sealed record Frame(string ObservationId,string Mime,string Data,ImageRegion[]? 
 
     public static Frame Read(JsonElement input,string observationId)
     {
-        var frame=input.Deserialize<Frame>(Wire.Json) ?? throw new InvalidDataException("invalid_image");
+        return (input.Deserialize<Frame>(Wire.Json) ?? throw new InvalidDataException("invalid_image")).Validate(observationId);
+    }
+
+    // A record copy can replace Data. Keep cached bytes outside the record.
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Frame,byte[]> Decoded=new();
+    internal byte[] Bytes() => Decoded.GetValue(this,static frame=>Convert.FromBase64String(frame.Data));
+
+    internal Frame Validate(string observationId)
+    {
+        var frame=this;
         if (string.IsNullOrWhiteSpace(observationId) || frame.ObservationId!=observationId)
             throw new InvalidDataException("stale_image");
         if (frame.Data is not {Length: >0 and <= MaxEncoded} || frame.Mime is not ("image/jpeg" or "image/png"))
             throw new InvalidDataException("invalid_image");
         byte[] bytes;
-        try { bytes=Convert.FromBase64String(frame.Data); }
+        try { bytes=Bytes(); }
         catch(FormatException) { throw new InvalidDataException("invalid_image"); }
         if (bytes.Length>MaxBytes || bytes.Length<32 || Convert.ToBase64String(bytes)!=frame.Data)
             throw new InvalidDataException("invalid_image");
@@ -37,13 +46,13 @@ sealed record Frame(string ObservationId,string Mime,string Data,ImageRegion[]? 
         return frame;
     }
 
-    public (int Width,int Height) Size() => Dimensions(Convert.FromBase64String(Data),Mime);
+    public (int Width,int Height) Size() => Dimensions(Bytes(),Mime);
 
     // Build a model-only view. Authorization, pixel verification and dispatch keep the original frame and indices.
     internal Frame ButtonView()
     {
         if (Regions is not {Length:>0} boxes) throw new InvalidDataException("missing_region");
-        using var stream=new MemoryStream(Convert.FromBase64String(Data),writable:false);
+        using var stream=new MemoryStream(Bytes(),writable:false);
         using var input=new Bitmap(stream);
         int left=Math.Max(0,boxes.Min(b=>b.X)-4),top=Math.Max(0,boxes.Min(b=>b.Y)-4);
         int width=Math.Min(input.Width,boxes.Max(b=>b.X+b.Width)+4)-left;

@@ -7,5 +7,6 @@
   ],
   "done_when":"已选择",
   "require_image":true,
+  "pixel_only":true,
   "max_steps":1
 }

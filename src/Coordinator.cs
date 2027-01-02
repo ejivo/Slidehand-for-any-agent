@@ -188,6 +188,11 @@ sealed class Coordinator
                 })
             },Wire.Json);
         }
+        if(image==null && mission.MaxSteps==1 && allowed.All(a=>a.Rule.Expect==mission.DoneWhen))
+            return JsonSerializer.Serialize(new {
+                goal=mission.Goal,summary=mission.Summary,done_when=mission.DoneWhen,
+                options=allowed.Select((a,i)=>new{choice=i+1,button=a.Rule.Text})
+            },Wire.Json);
         return JsonSerializer.Serialize(new {
             goal=mission.Goal,summary=mission.Summary,done_when=mission.DoneWhen,completed=history,
             options=allowed.Select((a,i)=>new{choice=i+1,button=a.Rule.Text,result=a.Rule.Expect})

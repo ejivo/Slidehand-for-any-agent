@@ -15,7 +15,7 @@ record Config(string Model, string Device = "auto", string Reasoning = "low",
     {
         var cfg = JsonSerializer.Deserialize<Config>(File.ReadAllText(path), Wire.Json)
             ?? throw new InvalidDataException("invalid_config");
-        if (cfg.Reasoning is not ("off" or "low") || cfg.MaxReasoningTokens is < 1 or > 256
+        if (cfg.Reasoning is not ("off" or "low" or "auto") || cfg.MaxReasoningTokens is < 1 or > 256
             || cfg.MaxOutputTokens is < 8 or > 128 || string.IsNullOrWhiteSpace(cfg.Model)
             || string.IsNullOrWhiteSpace(cfg.Device))
             throw new InvalidDataException("invalid_config");
@@ -107,8 +107,8 @@ sealed class Backend : IDisposable
         psi.Environment["LLAMA_API_KEY"]=secret;
         foreach (string arg in new[]{"--model",cfg.Model,"--offline","--host",socketPath,"--no-webui",
             "--no-slots","--ctx-size","4096","--parallel","1","--cache-prompt","--cache-ram","128",
-            "--reasoning",cfg.Reasoning=="low"?"auto":"off","--reasoning-budget",
-            (cfg.Reasoning=="low"?cfg.MaxReasoningTokens:0).ToString(),"--reasoning-format","deepseek"})
+            "--reasoning",cfg.Reasoning=="off"?"off":"auto","--reasoning-budget",
+            (cfg.Reasoning=="off"?0:cfg.MaxReasoningTokens).ToString(),"--reasoning-format","deepseek"})
             psi.ArgumentList.Add(arg);
         if (cfg.Mmproj!=null) {
             psi.ArgumentList.Add("--mmproj");
@@ -167,7 +167,7 @@ sealed class Backend : IDisposable
         Reviewed=false;
         if(frame!=null && !Vision) throw new InvalidDataException("vision_unavailable");
         int selected=await Infer(prompt,count,frame,false,ct);
-        if(selected!=0 || frame!=null || canImage || cfg.Reasoning!="low") return selected;
+        if(selected!=0 || frame!=null || canImage || cfg.Reasoning=="off") return selected;
         // Only an undecided text selection can be reconsidered. No action has been sent.
         Reviewed=true;
         return await Infer(prompt,count,null,true,ct);
@@ -180,7 +180,7 @@ sealed class Backend : IDisposable
                 new {role="user",content=Frame.Content(prompt,frame)}},
             temperature=0, cache_prompt=frame==null, stream=false,
             chat_template_kwargs=new {enable_thinking=think},
-            max_tokens=cfg.MaxOutputTokens+(think?cfg.MaxReasoningTokens:0),
+            max_tokens=cfg.MaxOutputTokens+(think ? ReviewBudget(cfg,count,prompt.Length) : 0),
             grammar="root ::= "+string.Join(" | ",Enumerable.Range(0,count+1).Select(i=>$"\"{i}\""))
         };
         using var response=await client.PostAsJsonAsync("v1/chat/completions",body,ct);
@@ -202,6 +202,9 @@ sealed class Backend : IDisposable
             !answer.RootElement.TryGetInt32(out var id) || id<0 || id>count) throw new Exception("invalid_decision");
         return id;
     }
+    internal static int ReviewBudget(Config config,int count,int chars) =>
+        config.Reasoning=="auto" ? Math.Min(config.MaxReasoningTokens,
+            count<=2 && chars<512 ? 24 : count<=6 && chars<1024 ? 48 : 96) : config.MaxReasoningTokens;
     public void Dispose()
     {
         client.Dispose();

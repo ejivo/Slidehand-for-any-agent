@@ -51,7 +51,7 @@ internal static class ColorCheck
             var english=>english
         };
         try {
-            using var data=new MemoryStream(Convert.FromBase64String(frame.Data),writable:false);
+            using var data=new MemoryStream(frame.Bytes(),writable:false);
             using var bitmap=new Bitmap(data);
             cache?.Begin(scope,regions);
             Span<int> samples=stackalloc int[128];
