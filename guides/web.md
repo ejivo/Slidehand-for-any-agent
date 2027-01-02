@@ -7,7 +7,7 @@
 在 Lab 源码根目录对照测试，分别运行以下命令。密集页核验前 40 个结果、顺序和截断标记，首轮计时包含启动开销。
 
 ```powershell
-$main = '../Slidehand-for-any-agent/slidehand-0.4.8-win-x64.zip'
+$main = '../Slidehand-for-any-agent/slidehand-0.4.9-win-x64.zip'
 ./tests/web-current.ps1 -MainZip $main -Accessible -Dense -ReadOnly -Rounds 12
 ./tests/web-current.ps1 -MainZip $main -Accessible -Dense -ReadOnly -Rounds 12 -Cached
 ./tests/web-current.ps1 -MainZip $main -Accessible -Cached -Chinese

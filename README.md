@@ -6,9 +6,9 @@
 
 [桌面应用执行预览](guides/desktop.md) 支持命令行执行与生成主包 MCP 批次，需具备批次文字核验的 Windows 0.4.5。运行 `.\build-web.ps1 -DesktopPreview` 构建独立预览包。
 
-当前分支版本为 [Lab 0.2.2](docs/releases/0.2.2.md)。使用 Windows 主包 0.4.7 可启用 Lab 优先执行。
+当前分支版本为 [Lab 0.2.3](docs/releases/0.2.3.md)。使用 Windows 主包 0.4.9 可启用 Lab 优先执行。
 
-[Lab 0.2.2 附属包与校验清单](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/lab-v0.2.2) · [Windows 主包 0.4.7](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/v0.4.7)
+[Lab 0.2.3 附属包与校验清单](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/lab-v0.2.3) · [Windows 主包 0.4.9](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/v0.4.9)
 
 在已打开的 Edge 页面上读取正文、定位按钮和链接，执行后核验页面变化。后台模式仅支持读取指定窗口，不抢焦点。详见[中文接入指南](guides/package-web.md)和[接口与测试记录](guides/web.md)。
 

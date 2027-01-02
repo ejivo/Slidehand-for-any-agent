@@ -2,11 +2,11 @@
 
 本地桌面预览功能需要带批次核验的主包 0.4.5，见随包 `guides/desktop.md`。下文的 0.4.4 兼容入口仅适用于浏览器。
 
-0.2.2 实验附属包，适用于 Windows x64、PowerShell 7.4 及以上版本和完整的 Slidehand Windows 主包 0.4.4 或更高兼容版本。已测试 Edge。只注册主包。主包 0.4.7 支持在 MCP 会话内自动调度匹配的 DLL。
+0.2.3 实验附属包，适用于 Windows x64、PowerShell 7.4 及以上版本和完整的 Slidehand Windows 主包 0.4.4 或更高兼容版本。已测试 Edge。只注册主包。主包 0.4.9 支持在 MCP 会话内自动调度匹配的 DLL。
 
 ## 部署
 
-按随包校验清单核对 ZIP 的 SHA-256。将本包解压到独立目录。主包 0.4.7支持把本目录直接放在主包的 `lab` 子目录，确保路径为 `lab/slidehand_lab.dll`。重启 MCP 或常驻宿主后运行主包 `cu.exe doctor`，确认 `lab.ready` 为 true 且 `lab.executor` 为 lab。旧版主包仍可通过独立命令行调用，不支持自动接管。
+按随包校验清单核对 ZIP 的 SHA-256。将本包解压到独立目录。主包 0.4.9支持把本目录直接放在主包的 `lab` 子目录，确保路径为 `lab/slidehand_lab.dll`。重启 MCP 或常驻宿主后运行主包 `cu.exe doctor`，确认 `lab.ready` 为 true 且 `lab.executor` 为 lab。旧版主包仍可通过独立命令行调用，不支持自动接管。
 
 接管后只通过主包提交动作。不要同时向独立 Lab 和主包发送相同动作。只有尚未派发输入的明确拒绝允许主包接手。收到 Esc、失焦、超时、未知结果时停止，不要重放。会话、截图和权限仍由主包管理。
 

@@ -35,7 +35,7 @@ cargo build --locked --release --bin cu --lib --manifest-path "$base/native/Carg
 if ($LASTEXITCODE) {throw 'Rust build failed'}
 $out="$base/native/target/release"
 $version=(& "$out/cu.exe" doctor | ConvertFrom-Json).lab_version
-if ($version -ne '0.2.2') {throw 'Lab version mismatch'}
+if ($version -ne '0.2.3') {throw 'Lab version mismatch'}
 $entries=@{'lab.exe'="$out/cu.exe";'README.md'="$base/guides/package-web.md"}
 $entries['slidehand_lab.dll']="$out/slidehand_lab.dll"
 [IO.File]::WriteAllText("$out/host-0.4.4.ps1",$hostSource)
