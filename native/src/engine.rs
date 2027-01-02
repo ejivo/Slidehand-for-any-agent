@@ -5,6 +5,8 @@ use windows_sys::Win32::System::LibraryLoader::*;
 
 // A custom build can pin one specific binary instead of the bundled release set.
 const TRUSTED_ENGINES: &[&str] = &[
+    // DLL shipped in the public lab-v0.2.3 archive.
+    "082E47B162575BD9DBF4EA671CBD2D28920B6473C0A733E1E284D486B7C15B91",
     "21AFA6526D057F0FAD9BE7AA8A2D22EEB6BC256ABA6910FC3168D904ED86013E",
     "47E1E07830668BA31C43867D8B2F86D7D5B6D386F6664DCE8E1B51F3B93797DE",
 ];
