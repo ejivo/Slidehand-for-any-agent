@@ -2,7 +2,7 @@
 param(
     [ValidateRange(1,30)][int]$Rounds=3,
     [ValidateSet('web','choice','navigation')][string[]]$Scenes=@('web','choice','navigation'),
-    [string]$MainZip="$PSScriptRoot/../../Slidehand-for-any-agent/slidehand-0.4.8-win-x64.zip",
+    [string]$MainZip="$PSScriptRoot/../../Slidehand-for-any-agent/slidehand-0.4.9-win-x64.zip",
     [string]$LabRoot="$PSScriptRoot/../../Slidehand-Windows-Public"
 )
 $ErrorActionPreference='Stop'

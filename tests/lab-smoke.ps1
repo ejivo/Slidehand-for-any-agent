@@ -1,6 +1,6 @@
 #requires -Version 7.4
 param(
-    [string]$MainZip="$PSScriptRoot/../../Slidehand-for-any-agent/slidehand-0.4.8-win-x64.zip",
+    [string]$MainZip="$PSScriptRoot/../../Slidehand-for-any-agent/slidehand-0.4.9-win-x64.zip",
     [string]$LabRoot="$PSScriptRoot/../../Slidehand-Windows-Public",
     [string]$Controller="$PSScriptRoot/../../Slidehand-for-any-agent/lab-host.ps1",
     [ValidateSet('web','choice','navigation','exact','named','visual','visual-auto','visual-match','visual-fast')][string]$Scene='web',
