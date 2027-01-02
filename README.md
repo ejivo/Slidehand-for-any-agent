@@ -1,8 +1,8 @@
 # Slidehand 本地模型加速实验
 
-**0.1.0-alpha.1 · Windows x64**　[从源码验证](#从源码验证) · [热执行基线](BENCHMARK.md) · [压力测试](STRESS.md)
+**0.1.0-beta.1 · Windows x64**　[下载 Beta](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/local-ai-v0.1.0-beta.1) · [从源码验证](#从源码验证) · [热执行基线](BENCHMARK.md) · [压力测试](STRESS.md)
 
-本分支提供源码。首次试用请先按下方源码步骤准备运行库并编译，自行配置本地 GGUF。执行 `pack.ps1` 可生成独立试用包。实际操作网页还需要 [Slidehand 主包](https://github.com/ejivo/Slidehand-for-any-agent/tree/main) 和 [Windows Lab](https://github.com/ejivo/Slidehand-for-any-agent/tree/experiment/windows-acceleration)。
+首次试用请下载发布页中的 `slidehand-local-ai-0.1.0-beta.1-win-x64.zip`，自行准备本地 GGUF。实际操作网页还需要 [Slidehand 主包](https://github.com/ejivo/Slidehand-for-any-agent/tree/main) 和 [Windows Lab](https://github.com/ejivo/Slidehand-for-any-agent/tree/experiment/windows-acceleration)。
 
 外部 Agent 给出目标、摘要和允许的动作。本地模型从当前可见的候选项中挑选一步，Lab 执行并核验，模型根据回执和新控件列表继续选择。遇到不确定的结果时，控制权交回外部 Agent。
 
@@ -10,7 +10,7 @@
 
 ## 本地试用
 
-1. 将 `pack.ps1` 生成的 ZIP 解压到可写的本地目录，例如 `C:\SlidehandAI`，在该目录打开 PowerShell 7.4 或更新版本。试用包包含 .NET 和 llama.cpp b13895 的 Vulkan 运行库。
+1. 将 Windows x64 试用包解压到可写的本地目录，例如 `C:\SlidehandAI`，在该目录打开 PowerShell 7.4 或更新版本。试用包包含 .NET 和 llama.cpp b13895 的 Vulkan 运行库。
 2. 自行选择和取得可信的 GGUF 指令模型，遵循模型的使用许可。程序不会下载权重。已验证 Gemma 4 E2B IT Q4_K_M，其他模型需要兼容 llama.cpp 聊天模板和结构化输出。
 3. 将 `config.example.json` 复制为 `config.json`，把 `model` 改为本地 GGUF 文件路径。支持相对配置文件的路径，Windows 路径可用正斜杠。`device` 默认 `auto`，确认设备后可填写 `Vulkan0`。
 4. 运行以下命令。`doctor` 检查配置、文件头和运行库位置，`demo` 会实际加载模型，在模拟控件上做两步选择，不触碰桌面。

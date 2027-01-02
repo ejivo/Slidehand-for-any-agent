@@ -22,7 +22,7 @@ try {
     [void][IO.Directory]::CreateDirectory((Split-Path $dest))
     try {
         foreach ($folder in @('licenses','examples',"runtime/$tag")) { [void][IO.Directory]::CreateDirectory("$stage/$folder") }
-        Copy-Item -LiteralPath 'target/publish/slidehand-ai.exe','README.md','config.example.json','run-lab.ps1','measure.ps1' -Destination $stage
+        Copy-Item -LiteralPath 'target/publish/slidehand-ai.exe','README.md','LICENSE','BENCHMARK.md','STRESS.md','config.example.json','run-lab.ps1','measure.ps1' -Destination $stage
         Copy-Item -LiteralPath 'examples/web.json','examples/navigation.json','examples/choice.json' -Destination "$stage/examples"
         Copy-Item -LiteralPath 'licenses/llama.cpp.txt',"$notices/LICENSE.TXT","$notices/THIRD-PARTY-NOTICES.TXT" -Destination "$stage/licenses"
         $runtime=[IO.Compression.ZipFile]::OpenRead((Resolve-Path $archive).Path)
@@ -41,7 +41,9 @@ try {
             if ($zip.Entries.FullName -match '(?i)(^|/)(config\.json|models|target|tests)($|/)|\.(gguf|onnx|safetensors|jsonl|log|sock)$') {throw 'unexpected_private_files'}
         } finally { $zip.Dispose() }
         [IO.File]::Move($temp,$dest,$true)
-        Get-FileHash -LiteralPath $dest
+        $hash=Get-FileHash -LiteralPath $dest -Algorithm SHA256
+        "$($hash.Hash.ToLowerInvariant())  $(Split-Path $dest -Leaf)" | Set-Content -LiteralPath "$dest.sha256" -Encoding ascii
+        $hash
     } finally {
         $actual=(Resolve-Path -LiteralPath $stage).ProviderPath
         if ((Split-Path $actual) -eq (Resolve-Path ./target).ProviderPath -and (Split-Path $actual -Leaf) -cmatch '^package-[0-9a-f]{32}$') {
