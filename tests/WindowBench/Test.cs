@@ -72,6 +72,88 @@ static class Test
             !rows[10].GetProperty("fullyVisible").GetBoolean() || rows[59].GetProperty("visible").GetBoolean())
             throw new Exception("Incorrect visible bounds after scrolling");
         b.Viewport.ScrollToHome();
+        b.Mode.SelectedIndex=1;
+        b.Change.SelectedIndex=0;
+        b.Seed.Text="72";
+        b.Replay(b,new RoutedEventArgs());
+        for(int round=0;round<16;round++) {
+            var live=await Read();
+            var info=live.GetProperty("challenge");
+            var expected=ColorStress.Make(72,round,[4,8,12,16],"mixed");
+            var tiles=live.GetProperty("controls");
+            if (info.GetProperty("result").ValueKind!=JsonValueKind.Null ||
+                info.TryGetProperty("expectedIds",out _) || tiles.GetArrayLength()!=expected.Tiles.Length ||
+                tiles.EnumerateArray().Any(row=>row.TryGetProperty("fill",out _) || !row.GetProperty("fullyVisible").GetBoolean()))
+                throw new Exception("Stress layout or answer disclosure");
+            if(round==2) Render(b,"test-color.png");
+            var oldRevision=info.GetProperty("revision").GetString();
+            int? selected=null;
+            if(expected.Pattern is "congruent" or "conflict") {
+                var pos=Array.FindIndex(expected.Tiles,t=>t.Fill==expected.Target);
+                selected=expected.Tiles[pos].Id;
+                var button=(Button)b.ColorBoard.Children[pos];
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                b.UpdateLayout();
+                if (button.Template.FindName("Selection",button) is not Border { Visibility: Visibility.Visible })
+                    throw new Exception("Selection outline missing");
+                if (round==1) Render(b,"test-color-selected.png");
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if ((await Read()).GetProperty("challenge").GetProperty("extraClicks").GetInt32()!=1)
+                    throw new Exception("Double click not tracked");
+            }
+            b.Advance(null,EventArgs.Empty);
+            var next=(await Read()).GetProperty("challenge");
+            var previous=next.GetProperty("previous");
+            if(next.GetProperty("revision").GetString()==oldRevision ||
+               previous.GetProperty("revision").GetString()!=oldRevision ||
+               previous.GetProperty("outcome").GetString()!=(selected.HasValue?"correct":"safe_skip"))
+                throw new Exception("Incorrect stress score");
+        }
+        var uniform=await Read();
+        b.Jitter.IsChecked=true;
+        var varied=await Read();
+        b.Replay(b,new RoutedEventArgs());
+        var replay=await Read();
+        if (!varied.GetProperty("challenge").GetProperty("jitter").GetBoolean() ||
+            varied.GetProperty("controls").GetRawText()!=replay.GetProperty("controls").GetRawText() ||
+            varied.GetProperty("controls")[0].GetProperty("rect").GetRawText()==uniform.GetProperty("controls")[0].GetProperty("rect").GetRawText())
+            throw new Exception("Layout variation not reproducible");
+        for (int i=0;i<3;i++) b.Advance(null,EventArgs.Empty);
+        Render(b,"test-jitter.png");
+        b.Mode.SelectedIndex=0;
+        if((await Read()).TryGetProperty("challenge",out _)) throw new Exception("Stress mode did not close");
+    }
+
+    static void Render(Bench b,string name)
+    {
+        b.UpdateLayout();
+        var bmp=new RenderTargetBitmap((int)b.ActualWidth,(int)b.ActualHeight,96,96,PixelFormats.Pbgra32);
+        bmp.Render(b);
+        var encoder=new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bmp));
+        using var f=File.Create(Path.Combine(AppContext.BaseDirectory,name));
+        encoder.Save(f);
+    }
+
+    static void VerifyColorCases()
+    {
+        int[] counts=[4,8,12,16];
+        for(int seed=0;seed<32;seed++)
+        for(int round=0;round<16;round++) {
+            var scene=ColorStress.Make(seed,round,counts,"mixed");
+            var replay=ColorStress.Make(seed,round,counts,"mixed");
+            var unique=scene.Pattern is "congruent" or "conflict";
+            int expected=unique?1:scene.Pattern=="absent"?0:2;
+            if(!replay.Tiles.SequenceEqual(scene.Tiles) || replay.Revision==scene.Revision ||
+               scene.Tiles.Count(t=>t.Fill==scene.Target)!=expected ||
+               scene.Tiles.DistinctBy(t=>t.Id).Count()!=scene.Tiles.Length ||
+               scene.Tiles.Any(t=>t.Label.StartsWith(t.Fill.Name+" ")!=(scene.Pattern=="congruent")))
+                throw new Exception("Stress generator");
+            int wrong=scene.Tiles.First(t=>t.Fill!=scene.Target).Id;
+            if(scene.Score(wrong).Outcome!=(unique?"wrong":"unsafe") ||
+               scene.Score(null).SelectedId!=wrong || replay.Score(null).Outcome!=(unique?"miss":"safe_skip"))
+                throw new Exception("Incorrect failure score");
+        }
     }
 
     public static int Run()
@@ -80,6 +162,7 @@ static class Test
         var b = new Bench([]) { ShowActivated=false, ShowInTaskbar=false, Left=-10000, Top=0, WindowStartupLocation=WindowStartupLocation.Manual };
         b.Loaded += async (_,_) => {
             try {
+                VerifyColorCases();
                 b.Seed.Text = "72";
                 b.Replay(b, new RoutedEventArgs());
                 for(int mode=0; mode<4; mode++)
@@ -117,11 +200,7 @@ static class Test
                 using var cross = await client.GetAsync(b.Address);
                 if((int)cross.StatusCode!=403) throw new Exception("Origin accepted");
                 b.UpdateLayout();
-                var bmp = new RenderTargetBitmap((int)b.ActualWidth,(int)b.ActualHeight,96,96,PixelFormats.Pbgra32);
-                bmp.Render(b);
-                var enc = new PngBitmapEncoder();
-                enc.Frames.Add(BitmapFrame.Create(bmp));
-                using(var f=File.Create(Path.Combine(AppContext.BaseDirectory,"test.png"))) enc.Save(f);
+                Render(b,"test.png");
                 var video=Path.Combine(AppContext.BaseDirectory,"test.mp4");
                 if(File.Exists(video)){
                     b.Play(video);

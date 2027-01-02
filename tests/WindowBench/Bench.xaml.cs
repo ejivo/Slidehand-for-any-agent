@@ -29,7 +29,8 @@ public partial class Bench : Window
         if (args.Contains("--self-test")) return Test.Run();
         if (args.Length > 0 && args[0] == "--admin" &&
             (args.Length != 8 || WindowsIdentity.GetCurrent().User?.Value != args[1])) return 2;
-        return new Application().Run(new Bench(args));
+        try { return new Application().Run(new Bench(args)); }
+        catch (Exception ex) when (ex is ArgumentException or FormatException or OverflowException) { return 2; }
     }
 
     public Bench(string[] args)
@@ -63,6 +64,7 @@ public partial class Bench : Window
             Loaded += (_,_) => Play(Path.GetFullPath(args[1]));
         }
         Admin.IsEnabled = !elevated;
+        SetupColors(args);
         Loaded += async (_,_) => await StartEndpoint();
         Closed += async (_,_) => { if (endpoint != null) await endpoint.DisposeAsync(); };
         foreach (var selector in new[]{ Engine, LanguageMode, Change })
@@ -86,7 +88,14 @@ public partial class Bench : Window
         timer.Interval = TimeSpan.FromSeconds(Period.Value);
         Seconds.Text = $"  {Period.Value} 秒";
     }
-    void ResetScene() { round = 0; RenderScene(); }
+    void ResetScene()
+    {
+        round=0;
+        totals.Clear();
+        previous=null;
+        if (challenge!=null && Mode.SelectedIndex==0) Counter.Text=$"交互  {hits}";
+        RenderScene();
+    }
     void Generate(object sender, RoutedEventArgs e) { seed = Random.Shared.Next(); ResetScene(); }
     internal void Replay(object sender, RoutedEventArgs e)
     {
@@ -95,7 +104,14 @@ public partial class Bench : Window
         seed = value;
         ResetScene();
     }
-    internal void Advance(object? sender, EventArgs e) { round++; RenderScene(Change.SelectedIndex == 1); }
+    internal void Advance(object? sender, EventArgs e)
+    {
+        if (challenge!=null) {
+            if (challenge.Result==null) Grade(null);
+            previous=challenge.Result;
+        }
+        round++; RenderScene(Change.SelectedIndex == 1);
+    }
     void DisposeHosts()
     {
         foreach (var host in Board.Children.OfType<Border>().Select(b => ((DockPanel)b.Child).Children[1]).OfType<WindowsFormsHost>())
@@ -104,6 +120,13 @@ public partial class Bench : Window
     }
     void RenderScene(bool reuse = false)
     {
+        bool stress=Mode.SelectedIndex==1;
+        ColorOptions.Visibility=Abstain.Visibility=ColorBoard.Visibility=stress?Visibility.Visible:Visibility.Collapsed;
+        StandardOptions.Visibility=Viewport.Visibility=Change.Visibility=OpacityLevel.Visibility=stress?Visibility.Collapsed:Visibility.Visible;
+        Admin.IsEnabled=!stress && !elevated;
+        if(stress) {RenderColor();return;}
+        challenge=null;
+        ColorBoard.Children.Clear();
         if (!reuse) DisposeHosts();
         Seed.Text = seed.ToString();
         items = Scene.Make(seed,(int)Level.Value,Engine.SelectedIndex,LanguageMode.SelectedIndex,Change.SelectedIndex,round);
@@ -203,7 +226,10 @@ public partial class Bench : Window
         {
             File.WriteAllText(picker.FileName, JsonSerializer.Serialize(new {seed, round, elevated,
                 engine=Engine.SelectedIndex, language=LanguageMode.SelectedIndex, change=Change.SelectedIndex,
-                level=Level.Value, items, events}, new JsonSerializerOptions { WriteIndented=true }));
+                level=Level.Value, items, events, challenge, previous, totals,
+                colorSetup=challenge==null ? null : new {counts=densities[Density.SelectedIndex],
+                    pattern=ColorStress.Modes[Pattern.SelectedIndex],jitter=Jitter.IsChecked==true}},
+                new JsonSerializerOptions { WriteIndented=true }));
             Status.Text = "已导出场景与最近 2000 条事件";
         }
         catch(Exception ex) { Status.Text = ex.Message; }

@@ -239,6 +239,7 @@ struct App {
     dir: PathBuf,
     cfg: V,
     continuing_editor: Option<V>,
+    confirmed_label: Option<V>,
     end: Option<Instant>,
 }
 impl App {
@@ -271,6 +272,7 @@ impl App {
             home,
             cfg,
             continuing_editor: None,
+            confirmed_label: None,
             end: None,
         })
     }
@@ -475,6 +477,7 @@ impl App {
                 if i > 0 && !skipped.contains(&i) && self.ready_pair(&steps[i - 1], s) {
                     self.require()?;
                     self.continuing_editor = None;
+                    self.confirmed_label = None;
                 } else {
                     self.before_step(s)?;
                 }

@@ -3,10 +3,17 @@ use sha2::{Digest, Sha256};
 use std::{os::windows::fs::OpenOptionsExt, sync::OnceLock};
 use windows_sys::Win32::System::LibraryLoader::*;
 
-const HASH: &str = match option_env!("SLIDEHAND_LAB_BUILD_SHA256") {
-    Some(value) => value,
-    None => "21AFA6526D057F0FAD9BE7AA8A2D22EEB6BC256ABA6910FC3168D904ED86013E",
-};
+// A custom build can pin one specific binary instead of the bundled release set.
+const TRUSTED_ENGINES: &[&str] = &[
+    "21AFA6526D057F0FAD9BE7AA8A2D22EEB6BC256ABA6910FC3168D904ED86013E",
+    "47E1E07830668BA31C43867D8B2F86D7D5B6D386F6664DCE8E1B51F3B93797DE",
+];
+fn trusted_engine(digest: &str) -> bool {
+    match option_env!("SLIDEHAND_LAB_BUILD_SHA256") {
+        Some(value) => digest == value,
+        None => TRUSTED_ENGINES.contains(&digest),
+    }
+}
 type Entry = unsafe extern "C" fn(
     *const u8,
     usize,
@@ -32,7 +39,7 @@ fn load(app: &App) -> Option<Entry> {
         .ok()?;
     let mut digest = Sha256::new();
     std::io::copy(&mut f, &mut digest).ok()?;
-    if format!("{:X}", digest.finalize()) != HASH {
+    if !trusted_engine(&format!("{:X}", digest.finalize())) {
         return None;
     }
     let name = wide(path.to_str()?);

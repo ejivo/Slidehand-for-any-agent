@@ -1,7 +1,10 @@
-param([string]$GpuSource,[switch]$WindowsOnly,[switch]$MacOnly)
+param([string]$GpuSource,[switch]$WindowsOnly,[switch]$MacOnly,[switch]$Preview)
 $ErrorActionPreference = 'Stop'
 if ($MacOnly -and ($WindowsOnly -or $GpuSource)) {throw 'MacOnly cannot build Windows components'}
+if ($Preview -and !$WindowsOnly) {throw 'Preview requires WindowsOnly'}
 $base = $PSScriptRoot
+$dest = if ($Preview) {"$base/native/target/preview"} else {$base}
+if ($Preview) { [void][IO.Directory]::CreateDirectory("$dest/bin") }
 $version = (Get-Content -Raw -LiteralPath "$base/plugin.json" | ConvertFrom-Json).version
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'invalid plugin version' }
 if ((Get-Content -LiteralPath "$base/.codex-plugin/plugin.json" -Raw | ConvertFrom-Json).version -ne $version) { throw 'Windows manifest mismatch' }
@@ -77,14 +80,17 @@ foreach ($key in $gpu.Keys) {
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing GPU release file: $path" }
     if ((Get-FileHash -LiteralPath $path).Hash -ne $expected[$key]) { throw "GPU SHA-256 mismatch: $path" }
 }
-foreach ($file in @('cu.exe','cu.ps1','assets/ocr-check.png','assets/default-cursor.png','bin/cu-overlay.exe','bin/cu-host.exe','THIRD_PARTY_NOTICES.md')) { $win[$file] = "$base/$file" }
+foreach ($file in @('cu.ps1','assets/ocr-check.png','assets/default-cursor.png','THIRD_PARTY_NOTICES.md')) { $win[$file] = "$base/$file" }
+$win['cu.exe']="$dest/cu.exe"
+$win['bin/cu-overlay.exe']="$dest/bin/cu-overlay.exe"
+$win['bin/cu-host.exe']="$dest/bin/cu-host.exe"
 $win['native/src/bin/cu-host.rs'] = "$base/native/src/bin/cu-host.rs"
 $win['turbo-cu.exe'] = "$base/native/target/release/cu.exe"
 $win['turbo-mcp.ps1'] = "$base/turbo-mcp.ps1"
 $win['native/DesktopInput.cs'] = "$base/native/DesktopInput.cs"
 $win['native/BatchInput.cs'] = "$base/native/BatchInput.cs"
-$win['bin/batch-input.exe'] = "$base/bin/batch-input.exe"
-$win['bin/desktop-input.dll'] = "$base/bin/desktop-input.dll"
+$win['bin/batch-input.exe'] = "$dest/bin/batch-input.exe"
+$win['bin/desktop-input.dll'] = "$dest/bin/desktop-input.dll"
 foreach ($file in Get-ChildItem "$base/licenses/*/*" -File) { $win["licenses/$($file.Directory.Name)/$($file.Name)"] = $file.FullName }
 foreach ($dir in @('native','overlay-src')) {
     foreach ($manifest in @('Cargo.toml','Cargo.lock')) { $win["$dir/$manifest"]="$base/$dir/$manifest" }
@@ -92,17 +98,17 @@ foreach ($dir in @('native','overlay-src')) {
 }
 cargo build --locked --release --manifest-path "$base/overlay-src/Cargo.toml"
 if ($LASTEXITCODE) { throw 'Overlay build failed' }
-Copy-Item -LiteralPath "$base/overlay-src/target/release/cu-overlay.exe" -Destination "$base/bin/cu-overlay.exe" -Force
+Copy-Item -LiteralPath "$base/overlay-src/target/release/cu-overlay.exe" -Destination "$dest/bin/cu-overlay.exe" -Force
 cargo build --locked --release --manifest-path "$base/native/Cargo.toml"
 if ($LASTEXITCODE) { throw 'Rust build failed' }
 $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $compiler /nologo /target:library /optimize+ "/out:$base\bin\desktop-input.dll" "$base\native\DesktopInput.cs"
+& $compiler /nologo /target:library /optimize+ "/out:$dest\bin\desktop-input.dll" "$base\native\DesktopInput.cs"
 if ($LASTEXITCODE) { throw 'Desktop input library build failed' }
-& $compiler /nologo /target:exe /optimize+ /reference:System.Web.Extensions.dll "/reference:$base\bin\desktop-input.dll" "/out:$base\bin\batch-input.exe" "$base\native\BatchInput.cs"
+& $compiler /nologo /target:exe /optimize+ /reference:System.Web.Extensions.dll "/reference:$dest\bin\desktop-input.dll" "/out:$dest\bin\batch-input.exe" "$base\native\BatchInput.cs"
 if ($LASTEXITCODE) { throw 'Batch input helper build failed' }
-Copy-Item -LiteralPath "$base/native/target/release/cu.exe" -Destination "$base/cu.exe" -Force
-Copy-Item -LiteralPath "$base/native/target/release/cu-host.exe" -Destination "$base/bin/cu-host.exe" -Force
-if ((& "$base/cu.exe" doctor | ConvertFrom-Json).version -ne $version) { throw 'version mismatch' }
+Copy-Item -LiteralPath "$base/native/target/release/cu.exe" -Destination "$dest/cu.exe" -Force
+Copy-Item -LiteralPath "$base/native/target/release/cu-host.exe" -Destination "$dest/bin/cu-host.exe" -Force
+if ((& "$dest/cu.exe" doctor | ConvertFrom-Json).version -ne $version) { throw 'version mismatch' }
 $win['README.md'] = "$base/native/target/windows-package-readme.md"
 [IO.File]::WriteAllText($win['README.md'], [IO.File]::ReadAllText("$base/docs/windows.md").Replace('../assets/slidehand.png','assets/slidehand.png'))
 $gpuArchive = "slidehand-$gpuVersion-win-x64-gpu.zip"
@@ -119,9 +125,10 @@ if (Test-Path -LiteralPath "$base/$gpuArchive") {
             } finally { $stream.Dispose() }
         }
     } finally { $archive.Dispose() }
+    if ($Preview) { Copy-Item -LiteralPath "$base/$gpuArchive" -Destination "$dest/$gpuArchive" -Force }
     Write-Host "Verified existing $gpuArchive"
 } else {
-    Write-PluginArchive 'win-x64-gpu' $gpu $gpuVersion
+    Write-PluginArchive 'win-x64-gpu' $gpu $gpuVersion -OutputDirectory $dest
 }
 $win['LICENSE']="$base/LICENSE"
 $files=@{}
@@ -129,10 +136,10 @@ foreach ($key in $win.Keys) { $files[$key]=(Get-FileHash -LiteralPath $win[$key]
 $inventory="$base/native/target/package-files.json"
 @{version=$version;files=$files;gpu=$expected;gpu_version=$gpuVersion} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $inventory -Encoding utf8
 $win['package-files.json']=$inventory
-Write-PluginArchive 'win-x64' $win $version
+Write-PluginArchive 'win-x64' $win $version -OutputDirectory $dest
 if ($WindowsOnly) {
     @("slidehand-$version-win-x64.zip",$gpuArchive) | ForEach-Object {
-        "$((Get-FileHash -LiteralPath "$base/$_").Hash)  $_"
-    } | Set-Content -LiteralPath "$base/slidehand-$version-SHA256SUMS.txt" -Encoding ascii
+        "$((Get-FileHash -LiteralPath "$dest/$_").Hash)  $_"
+    } | Set-Content -LiteralPath "$dest/slidehand-$version-SHA256SUMS.txt" -Encoding ascii
 }
 if (!$WindowsOnly) { Write-PluginArchive 'macos-source' $mac $macVersion }

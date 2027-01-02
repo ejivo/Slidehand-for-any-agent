@@ -211,6 +211,8 @@ MCP 可向 `acu_batch` 传入 `{"summary":true,"steps":[["click-label","--window
 
 ## 构建原生程序
 
+发布前可以运行 `.\build-native.ps1 -WindowsOnly -Preview`。预演程序、主包 ZIP、配套 GPU ZIP 和校验清单位于 `native/target/preview`，保留根目录的正式包和程序。版本号沿用当前源码，预演包只供本地验证。
+
 完整 Windows 包在 PowerShell 7 执行 `.\build-native.ps1 -WindowsOnly`。需要 .NET Framework 4 的 C# 编译器和 System.Web.Extensions。构建包括 desktop-input.dll 与 batch-input.exe。单独更新 cu.exe 时须保证配套文件来自同一构建。
 
 每次 Windows 发布都附带主包和对应的 GPU ZIP。构建脚本按 `gpu-hashes.psd1` 校验文件，依据 `gpu-versions.psd1` 中的内容摘要复用已验证的 GPU 包。仅当文件变化时更新哈希并为新摘要登记独立版本，保留旧记录。文件缺失、哈希不符、版本未登记或重复时中止构建。仅构建 macOS 时用 `-MacOnly`，无需准备独显依赖。
@@ -257,9 +259,9 @@ Copy-Item overlay-src/target/release/cu-overlay.exe bin/cu-overlay.exe
 
 #### 0.4.8 的浏览器控件接口
 
-此接口配合 Lab 0.2.1 使用。主包负责会话、请求调度和输入，Lab 在同一进程内查找浏览器控件并核验结果。常规主包命令不依赖这个组件。使用主包 0.4.4 时请按 Lab 随包说明运行兼容入口，勿替换主包脚本。
+主包负责会话、请求调度和输入，Lab 在同一进程内查找浏览器控件并核验结果。常规主包命令不依赖这个组件。使用主包 0.4.4 时请按 Lab 随包说明运行兼容入口，勿替换主包脚本。
 
-把 Lab 0.2.1 的 `web-live.ps1` 放到主包的 `lab-web\web-live.ps1`。主包加载前校验脚本内容，缺失时报 `lab_not_installed`，不匹配时报 `lab_incompatible`。关闭调用进程后移走该文件即可卸载此组件。
+把配套 Lab 的 `web-live.ps1` 放到主包的 `lab-web\web-live.ps1`。主包加载前校验脚本内容，缺失时报 `lab_not_installed`，不匹配时报 `lab_incompatible`。关闭调用进程后移走该文件即可卸载此组件。
 
 用 PowerShell 7.4 及以上版本启动主包 CLI 会话，从窗口列表找到前台浏览器的编号，替换 123。
 

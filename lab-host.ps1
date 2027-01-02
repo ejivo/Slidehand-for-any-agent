@@ -13,7 +13,12 @@ if ($PSBoundParameters.ContainsKey('LegacyMain')) {
 if (![IO.File]::Exists($providerPath)) {throw 'lab_not_installed'}
 $providerSource=[IO.File]::ReadAllText($providerPath).Replace([string][char]13,'')
 $digest=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($providerSource)))
-if ($digest -cne '8D8688FEA5804AC9C5CCE895DA3FC8678E60380CED2C9CCC7D5184491EC1CF7D') {throw 'lab_incompatible'}
+$trustedProviderHashes=@(
+    'CFEA38260C7CA8CEEC73F59B58C5EEC9525E36E7B92701D96978DC4A1BAA4CE1'
+    '7C08B2E3EC9D95EF5BCC39A2D4C337FD07E04C788D571A384C594BC87A401049'
+    '8D8688FEA5804AC9C5CCE895DA3FC8678E60380CED2C9CCC7D5184491EC1CF7D'
+)
+if ($digest -cnotin $trustedProviderHashes) {throw 'lab_incompatible'}
 $settings=@{Main=$mainRoot;Window=$Window;ProviderOnly=$true}
 if ($ReadOnlyPid) {$settings.ReadOnlyPid=$ReadOnlyPid}
 # Load exactly the bytes checked above. The provider does not start a separate session.
@@ -154,12 +159,19 @@ function Invoke-MainChain($request) {
                 # Carry the verified target forward only inside this request.
                 $stamp=[guid]::NewGuid().ToString('N')
                 $index=[long]0
-                $script:prior=@{stamp=$stamp;doc=$script:verifiedDoc;title=$script:verifiedTitle;keys=@($script:verifiedTarget);partial=$false}
+                $proof=$script:verified
+                if (!$proof) {
+                    # Earlier trusted providers returned these three fields separately.
+                    $proof=@{doc=$script:verifiedDoc;title=$script:verifiedTitle;target=$script:verifiedTarget}
+                }
+                if (!$proof.target -or $proof.target.name -cne $result.label) {throw 'outcome_unknown'}
+                $script:prior=@{stamp=$stamp;doc=$proof.doc;title=$proof.title;keys=@($proof.target);partial=$false}
             }
         }
         return @{ok=$true;verified=$true;inputs=$routes;completed=$script:progress.completed;label=$result.label;elapsed_ms=$script:chainClock.ElapsedMilliseconds}
     } finally {
         $script:prior=$null
+        $script:verified=$null
         $script:verifiedTarget=$null
         $script:chainClock=$null
     }

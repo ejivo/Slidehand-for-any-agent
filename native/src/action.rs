@@ -854,6 +854,9 @@ impl App {
             }
             if a.cmd == "expect-text" {
                 if let Some((_, p)) = matches.first() {
+                    if matches.len() == 1 && matches[0].0 == "buttons" {
+                        self.remember_label(a, &s, p);
+                    }
                     return Ok(json!({"matched":p,"observation_id":s["observation_id"]}));
                 }
             } else {
@@ -870,6 +873,7 @@ impl App {
                         return err("ocr_unconfirmed");
                     }
                     if prior.as_ref() == Some(p) {
+                        self.check_label(id, &s, p)?;
                         let [x, y]: [i32; 2] = serde_json::from_value(p["center"].clone())?;
                         hit(id, coord(&s, x, y)?)?;
                         if !a.has("dry-run") {
@@ -894,7 +898,8 @@ impl App {
                             self.act(&click)?;
                         }
                         return Ok(
-                            json!({"action":"click-label","clicked":!a.has("dry-run"),"matched":p,"observation_id":s["observation_id"]}),
+                            json!({"action":"click-label","clicked":!a.has("dry-run"),"matched":p,
+                                "early_ready":self.confirmed_label.is_some(),"observation_id":s["observation_id"]}),
                         );
                     }
                     if prior.is_none() {

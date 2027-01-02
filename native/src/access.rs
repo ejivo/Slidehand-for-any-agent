@@ -373,7 +373,7 @@ pub fn focus(id: usize, a: &Args, obs: &V) -> R<impl Fn() -> R<()>> {
 }
 pub fn button_name(id: usize, p: &V, shot: &V) -> Option<String> {
     (|| -> R<String> {
-        let (api, _) = root(id)?;
+        let (api, window) = root(id)?;
         let point = windows::Win32::Foundation::POINT {
             x: (shot["origin_x"].as_i64().ok_or("origin")? + p["center"][0].as_i64().ok_or("x")?)
                 as i32,
@@ -381,8 +381,23 @@ pub fn button_name(id: usize, p: &V, shot: &V) -> Option<String> {
                 as i32,
         };
         unsafe {
-            let e = api.ElementFromPoint(point)?;
+            let mut e = api.ElementFromPoint(point)?;
+            // WPF often exposes the label as a text child at the center of a button.
+            if e.CurrentControlType()? == UIA_TextControlTypeId {
+                if e.CurrentIsPassword()?.as_bool()
+                    || e.CurrentProcessId()? != window.CurrentProcessId()?
+                {
+                    return err("element_not_targetable");
+                }
+                e = api.RawViewWalker()?.GetParentElement(&e)?;
+            }
+            let rect = e.CurrentBoundingRectangle()?;
             if desktop::fg() != id
+                || e.CurrentProcessId()? != window.CurrentProcessId()?
+                || point.x < rect.left
+                || point.x >= rect.right
+                || point.y < rect.top
+                || point.y >= rect.bottom
                 || e.CurrentControlType()? != UIA_ButtonControlTypeId
                 || !e.CurrentIsEnabled()?.as_bool()
                 || e.CurrentIsOffscreen()?.as_bool()

@@ -3,6 +3,8 @@ use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerf
 
 pub const MIN_MS: u64 = 1000;
 const MAX_MS: u64 = 5000;
+const LABEL_SETTLE_MS: u64 = 100;
+const LABEL_RECEIPT: &str = "confirmed-label";
 
 pub fn parse_gap(raw: &str) -> R<u64> {
     raw.parse::<u64>()
@@ -24,6 +26,29 @@ fn remaining_ms(last: u64, current: u64, frequency: u64, gap: u64) -> u64 {
     }
     let elapsed = current.saturating_sub(last).saturating_mul(1000) / frequency;
     gap.saturating_sub(elapsed)
+}
+
+fn verified_label(receipt: &V, obs: &V, live: &V, label: &str, last: u64) -> bool {
+    last != 0
+        && !label.is_empty()
+        && receipt["text"] == label
+        && receipt["stamp"] == last
+        && receipt["center"]
+            .as_array()
+            .is_some_and(|items| items.len() == 2 && items.iter().all(V::is_i64))
+        && receipt["observation_id"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+        && receipt["observation_id"] == obs["observation_id"]
+        && receipt["window"] == obs["window"]
+        && live["foreground"] == true
+        && live["minimized"] == false
+        && live["class_name"]
+            .as_str()
+            .is_some_and(|c| !c.starts_with("Chrome_WidgetWin_"))
+        && ["id", "pid", "title", "class_name", "rect"]
+            .iter()
+            .all(|&k| !live[k].is_null() && obs["window"][k] == live[k])
 }
 
 impl Args {
@@ -93,8 +118,63 @@ impl App {
         (focused == prev[1]).then_some(focused)
     }
 
+    pub fn remember_label(&self, a: &Args, scene: &V, button: &V) {
+        if a.has("probe")
+            || self.cfg["uia_enabled"] != true
+            || self.cfg["action_gap_ms"] != MIN_MS
+            || scene["vision"]["partial"] == true
+            || !button["center"].is_array()
+            || button["text"].as_str() != a.get("text")
+        {
+            return;
+        }
+        let Ok(stamp) = self.last_action() else {
+            return;
+        };
+        if stamp == 0 {
+            return;
+        }
+        let receipt = json!({
+            "window":scene["window"], "stamp":stamp, "center":button["center"],
+            "observation_id":scene["observation_id"], "text":button["text"]
+        });
+        let _ = write(&self.dir.join(LABEL_RECEIPT), &receipt);
+    }
+
+    // Missing or stale evidence keeps the normal gap. A change after opting in must abort.
+    fn confirm_label(&self, a: &Args, last: u64) -> Option<V> {
+        if self.cfg["uia_enabled"] != true {
+            return None;
+        }
+        let id = a.hwnd().ok()?;
+        let label = a.get("text")?;
+        let proof = read(&self.dir.join(LABEL_RECEIPT)).ok()?;
+        let obs = read(&self.path(id)).ok()?;
+        let live = desktop::info(id).ok()?;
+        (verified_label(&proof, &obs, &live, label, last)
+            && access::button_name(id, &proof, &obs["screenshot"]).as_deref() == Some(label))
+        .then_some(proof)
+    }
+
+    pub fn check_label(&self, id: usize, scene: &V, button: &V) -> R<()> {
+        let Some(proof) = &self.confirmed_label else {
+            return Ok(());
+        };
+        if scene["window"] != proof["window"]
+            || scene["vision"]["partial"] == true
+            || button["center"] != proof["center"]
+            || button["text"] != proof["text"]
+            || access::button_name(id, button, &scene["screenshot"]).as_deref()
+                != proof["text"].as_str()
+        {
+            return err("unstable_label");
+        }
+        Ok(())
+    }
+
     pub fn before_step(&mut self, a: &Args) -> R<()> {
         self.continuing_editor = None;
+        self.confirmed_label = None;
         let Some(gap) = self.action_gap(a)? else {
             return Ok(());
         };
@@ -102,7 +182,14 @@ impl App {
         let mut frequency = 0;
         unsafe { QueryPerformanceFrequency(&mut frequency) };
         let last = self.last_action()?;
-        let delay = remaining_ms(last, ticks(), frequency as u64, gap);
+        let mut delay = remaining_ms(last, ticks(), frequency as u64, gap);
+        if delay > 0 && gap == MIN_MS && a.cmd == "click-label" && a.get("action-gap-ms").is_none()
+        {
+            self.confirmed_label = self.confirm_label(a, last);
+            if self.confirmed_label.is_some() {
+                delay = remaining_ms(last, ticks(), frequency as u64, LABEL_SETTLE_MS);
+            }
+        }
         if delay > 0 && gap == MIN_MS && a.plain_typing() && a.get("action-gap-ms").is_none() {
             self.continuing_editor = self.same_editor(a, last);
             if self.continuing_editor.is_some() {
@@ -118,6 +205,32 @@ impl App {
             self.require()?;
         }
         Ok(())
+    }
+}
+
+#[test]
+fn ready_label_is_bound_to_one_observation_and_window() {
+    let window = json!({"id":9,"pid":29,"class_name":"WPF","foreground":true,"minimized":false,
+        "rect":[4,5,800,600],"title":"fixture"});
+    let obs = json!({"window":window,"observation_id":"r1"});
+    let proof =
+        json!({"window":window,"observation_id":"r1","text":"Next","stamp":55,"center":[50,60]});
+    assert!(verified_label(&proof, &obs, &window, "Next", 55));
+    assert!(!verified_label(&proof, &obs, &window, "Next", 56));
+    assert!(!verified_label(&proof, &obs, &window, "Previous", 55));
+    let mut stale = obs.clone();
+    stale["observation_id"] = json!("r2");
+    assert!(!verified_label(&proof, &stale, &window, "Next", 55));
+    for (field, value) in [
+        ("pid", json!(13)),
+        ("foreground", json!(false)),
+        ("title", json!("new")),
+        ("minimized", json!(true)),
+        ("class_name", json!("Chrome_WidgetWin_1")),
+    ] {
+        let mut changed = window.clone();
+        changed[field] = value;
+        assert!(!verified_label(&proof, &obs, &changed, "Next", 55));
     }
 }
 

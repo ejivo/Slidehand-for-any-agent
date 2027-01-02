@@ -56,6 +56,7 @@ partial class Bench
     object ReadScene()
     {
         UpdateLayout();
+        if (challenge!=null) return ReadColorState(challenge);
         var content = Viewport.Template.FindName("PART_ScrollContentPresenter", Viewport) as FrameworkElement ?? Viewport;
         var viewport = new Rect(content.PointToScreen(new Point()),
             content.PointToScreen(new Point(content.ActualWidth, content.ActualHeight)));
