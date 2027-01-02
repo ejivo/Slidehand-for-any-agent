@@ -2,7 +2,7 @@
 
 # Slidehand
 
-**让每个智能体都能操作桌面。**
+**Slidehand 让 AI 智能体在 Windows 和 macOS 上操作桌面应用，帮你查找文件、填写表单并核对结果。**
 
 Slidehand 由 **[@zxiu210](https://github.com/zxiu210)** 主导开发，[@ejivo](https://github.com/ejivo) 参与协作并发布了早期的 Windows 版本。
 
