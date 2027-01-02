@@ -16,7 +16,7 @@
 
 安装时运行 `cu.exe gpu-probe`。仅当 `ask_user` 为真时询问用户是否使用显卡附属包，说明显存占用和首次加载耗时，得到明确同意后才启用。
 
-1. 读取 `package-files.json` 的 `gpu_version`，按[安装说明](../../README.md)将 `slidehand-<gpu_version>-win-x64-gpu.zip` 解压到 `cu.exe` 所在目录。已安装文件符合清单的 `gpu` 哈希时直接复用。旧主包无此字段时按原发布说明选择。跳过旧版 `python-gpu` 包。缺少匹配版本时继续使用 WinRT。
+1. 读取 `package-files.json` 的 `gpu_version`。从 `https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/gpu-v<gpu_version>` 获取对应附属包和校验清单。按[安装说明](../../README.md)将 `slidehand-<gpu_version>-win-x64-gpu.zip` 解压到 `cu.exe` 所在目录。已安装文件符合清单的 `gpu` 哈希时直接复用。旧主包无此字段时按原发布说明选择。跳过旧版 `python-gpu` 包。缺少匹配版本时继续使用 WinRT。
 2. 确认 `gpu/onnxruntime.dll` 存在，执行 `cu.exe config set --gpu-ocr on` 自检。用户拒绝时设为 `off`，恢复询问时设为 `ask`。
 3. 启用后，`--find`、`expect-text`、`click-label` 和 `snapshot --compare` 会请求交叉核验。检查识别来源 `both`、`winrt`、`directml` 或冲突标记 `conflict`。离线诊断用 `cu.exe analyze --file image.png --compare --repeat 5`。
 

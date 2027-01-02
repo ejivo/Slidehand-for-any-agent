@@ -86,7 +86,7 @@ expect-text 和 click-label 在等待时监听目标进程的可访问性事件�
 
 ## 可选独显组件
 
-原生 GPU 组件独立编号。主包 0.5.0 配套 `slidehand-0.5.0-win-x64-gpu.zip`。旧主包不能读取新模型，请先升级主包，关闭旧宿主后将附属包解压至新主包根目录。按主包 `package-files.json` 的 `gpu_version` 选包。没有匹配包时继续使用 Windows OCR。
+原生 GPU 组件独立编号。主包 0.5.0 配套 [`slidehand-0.5.0-win-x64-gpu.zip`](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/gpu-v0.5.0)。旧主包不能读取新模型，请先升级主包，关闭旧宿主后将附属包解压至新主包根目录。按主包 `package-files.json` 的 `gpu_version` 选包。没有匹配包时继续使用 Windows OCR。
 
 | 主包后缀 | 附属包后缀 | 使用方式 |
 |---|---|---|
@@ -211,18 +211,20 @@ MCP 可向 `acu_batch` 传入 `{"summary":true,"steps":[["click-label","--window
 
 ## 构建原生程序
 
-发布前可以运行 `.\build-native.ps1 -WindowsOnly -Preview`。预演程序、主包 ZIP、配套 GPU ZIP 和校验清单位于 `native/target/preview`，保留根目录的正式包和程序。版本号沿用当前源码，预演包只供本地验证。
+每次只发布一个组件。主包使用 `v<主包版本>`，独显附属包使用 `gpu-v<GPU版本>`，各自发布 ZIP 和对应的 SHA-256 清单。主包发布说明链接到兼容的 GPU 版本。[GPU 0.5.0](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/gpu-v0.5.0) 配套 Windows 0.5.0，已发布的 0.4.x 原生主包使用 [GPU 0.4.0](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/gpu-v0.4.0)。
+
+主包用 `.\build-native.ps1 -WindowsOnly -Preview` 预演，输出到 `native/target/preview`。GPU 用 `.\build-gpu.ps1 -Preview` 预演，输出到其 `gpu` 子目录。预演保留正式包。
 
 完整 Windows 包在 PowerShell 7 执行 `.\build-native.ps1 -WindowsOnly`。需要 .NET Framework 4 的 C# 编译器和 System.Web.Extensions。构建包括 desktop-input.dll 与 batch-input.exe。单独更新 cu.exe 时须保证配套文件来自同一构建。
 
-每次 Windows 发布都附带主包和对应的 GPU ZIP。构建脚本按 `gpu-hashes.psd1` 校验文件，依据 `gpu-versions.psd1` 中的内容摘要复用已验证的 GPU 包。仅当文件变化时更新哈希并为新摘要登记独立版本，保留旧记录。文件缺失、哈希不符、版本未登记或重复时中止构建。仅构建 macOS 时用 `-MacOnly`，无需准备独显依赖。
+主包仅读取 GPU 版本和文件哈希，无需安装模型构建依赖。独立发布 GPU 时运行 `.\build-gpu.ps1`。脚本按 `gpu-hashes.psd1` 校验文件，依据 `gpu-versions.psd1` 中的内容摘要复用已验证的 GPU 包。仅当文件变化时更新哈希并为新摘要登记独立版本，保留旧记录。仅构建 macOS 时用 `-MacOnly`。
 
 首次构建可用以下命令准备独立依赖目录，仅用于提取 DLL、模型和许可证。也可以用 `-GpuSource` 指定已有的 `site-packages`。默认依次查找 `.gpu-build` 和 `.smoke-gpu-ocr` 下的 `Lib/site-packages`。
 
 ```powershell
 py -3.14 -m pip install --only-binary=:all: --no-deps --target .gpu-build/Lib/site-packages -r requirements-gpu.txt
 python -m pip install --only-binary=:all: --target native/target/gpu-tools onnx==1.24.0
-.\build-native.ps1 -WindowsOnly
+.\build-gpu.ps1
 ```
 
 如需重建历史 Python 附属包，保留项目根目录中的 0.3.5 和 0.4.0 Python 主包。使用 Windows x64 的常规 CPython 3.14 和新版 pip 下载四种解释器的依赖，再离线检查和打包。每份约 260 MiB，使用 GitHub Release 附件分发。

@@ -50,7 +50,7 @@ Windows 0.5.0 默认给连续动作留出 1 秒，同一输入框可连续键入
 | 文件 | 适用场景 |
 | --- | --- |
 | `slidehand-0.5.0-win-x64.zip` | Windows x64 主程序，使用系统 OCR，无需安装 Python |
-| `slidehand-0.5.0-win-x64-gpu.zip` | 可选的 DirectML 模型和运行库，请先升级 Windows 主包至 0.5.0 |
+| [`slidehand-0.5.0-win-x64-gpu.zip`](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/gpu-v0.5.0) | 可选的 DirectML 模型和运行库，请先升级 Windows 主包至 0.5.0 |
 | `slidehand-0.4.2-macos-source.zip` | macOS 13 及以上版本，在 Mac 上编译，使用系统 Vision |
 
 [Windows 操作手册](docs/windows.md) · [在 Mac 上编译和授权](macos/README.md) · [0.5.0 更新日志](docs/releases/0.5.0.md) · [0.4.4 升级说明](docs/releases/0.4.4.md)

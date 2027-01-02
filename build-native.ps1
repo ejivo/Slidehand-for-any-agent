@@ -1,6 +1,6 @@
-param([string]$GpuSource,[switch]$WindowsOnly,[switch]$MacOnly,[switch]$Preview)
+param([switch]$WindowsOnly,[switch]$MacOnly,[switch]$Preview)
 $ErrorActionPreference = 'Stop'
-if ($MacOnly -and ($WindowsOnly -or $GpuSource)) {throw 'MacOnly cannot build Windows components'}
+if ($MacOnly -and $WindowsOnly) {throw 'MacOnly cannot build Windows components'}
 if ($Preview -and !$WindowsOnly) {throw 'Preview requires WindowsOnly'}
 $base = $PSScriptRoot
 $dest = if ($Preview) {"$base/native/target/preview"} else {$base}
@@ -51,39 +51,7 @@ if (!$WindowsOnly) {
     foreach ($file in @('mcp.json','.mcp.json','verify.sh')) { $mac[$file]="$base/macos/$file" }
     if ($MacOnly) { Write-PluginArchive 'macos-source' $mac $macVersion; return }
 }
-if (!$GpuSource) {
-    $GpuSource = "$base/.gpu-build/Lib/site-packages"
-    if (!(Test-Path -LiteralPath $GpuSource)) { $GpuSource = "$base/.smoke-gpu-ocr/Lib/site-packages" }
-}
-if (!(Test-Path -LiteralPath $GpuSource -PathType Container)) {
-    throw 'Missing GPU dependencies. Prepare .gpu-build using requirements-gpu.txt or specify -GpuSource (see docs/windows.md).'
-}
-$GpuSource = (Get-Item -LiteralPath $GpuSource).FullName
-$gpu = @{}
-foreach ($file in @('onnxruntime.dll','DirectML.dll','onnxruntime_providers_shared.dll')) { $gpu["gpu/$file"]="$GpuSource/onnxruntime/capi/$file" }
-foreach ($file in @('LICENSE','Privacy.md','ThirdPartyNotices.txt')) { $gpu["gpu/onnxruntime/$file"]="$GpuSource/onnxruntime/$file" }
-foreach ($file in @('PP-OCRv6_det_small.onnx','PP-OCRv6_rec_small.onnx')) { $gpu["gpu/$file"]="$GpuSource/rapidocr/models/$file" }
-foreach ($file in @('LICENSE','MODEL_LICENSES.md')) { $gpu["gpu/rapidocr/$file"]="$GpuSource/rapidocr-3.10.1.dist-info/licenses/$file" }
-$rec = 'gpu/PP-OCRv6_rec_small.onnx'
-& python "$base/build-gpu-model.py" $gpu[$rec]
-if ($LASTEXITCODE -ne 0) { throw 'GPU graph build failed. Install onnx==1.24.0 as described in docs/windows.md.' }
-$gpu[$rec] = "$base/native/target/gpu-graph/PP-OCRv6_rec_small.onnx"
-$expected = Import-PowerShellDataFile -LiteralPath "$base/gpu-hashes.psd1"
-$gpuVersions = Import-PowerShellDataFile -LiteralPath "$base/gpu-versions.psd1"
-$keys = [string[]]$expected.Keys
-[Array]::Sort($keys,[StringComparer]::Ordinal)
-$index = ($keys | ForEach-Object { "$_ $($expected[$_].ToUpperInvariant())" }) -join "`n"
-$fingerprint = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($index)))
-$gpuVersion = $gpuVersions[$fingerprint]
-if ($gpuVersion -notmatch '^\d+\.\d+\.\d+$' -or @($gpuVersions.Keys | Where-Object { $gpuVersions[$_] -eq $gpuVersion }).Count -ne 1) {
-    throw "Register a unique GPU version for $fingerprint in gpu-versions.psd1"
-}
-if ($gpu.Count -ne $expected.Count) { throw 'GPU file list and pinned hashes differ' }
-foreach ($key in $gpu.Keys) {
-    $path = $gpu[$key]
-    if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing GPU release file: $path" }
-    if ((Get-FileHash -LiteralPath $path).Hash -ne $expected[$key]) { throw "GPU SHA-256 mismatch: $path" }
-}
+. "$base/gpu-manifest.ps1"
 foreach ($file in @('cu.ps1','assets/ocr-check.png','assets/default-cursor.png','THIRD_PARTY_NOTICES.md')) { $win[$file] = "$base/$file" }
 $win['cu.exe']="$dest/cu.exe"
 $win['bin/cu-overlay.exe']="$dest/bin/cu-overlay.exe"
@@ -115,25 +83,6 @@ Copy-Item -LiteralPath "$base/native/target/release/cu-host.exe" -Destination "$
 if ((& "$dest/cu.exe" doctor | ConvertFrom-Json).version -ne $version) { throw 'version mismatch' }
 $win['README.md'] = "$base/native/target/windows-package-readme.md"
 [IO.File]::WriteAllText($win['README.md'], [IO.File]::ReadAllText("$base/docs/windows.md").Replace('../assets/slidehand.png','assets/slidehand.png'))
-$gpuArchive = "slidehand-$gpuVersion-win-x64-gpu.zip"
-if (Test-Path -LiteralPath "$base/$gpuArchive") {
-    $archive = [IO.Compression.ZipFile]::OpenRead("$base/$gpuArchive")
-    try {
-        if ($archive.Entries.Count -ne $expected.Count) { throw 'GPU archive file count mismatch' }
-        foreach ($key in $expected.Keys) {
-            $entry = $archive.GetEntry($key)
-            if (!$entry) { throw "Missing GPU archive entry: $key" }
-            $stream = $entry.Open()
-            try {
-                if ((Get-FileHash -InputStream $stream).Hash -ne $expected[$key]) { throw "GPU archive mismatch: $key" }
-            } finally { $stream.Dispose() }
-        }
-    } finally { $archive.Dispose() }
-    if ($Preview) { Copy-Item -LiteralPath "$base/$gpuArchive" -Destination "$dest/$gpuArchive" -Force }
-    Write-Host "Verified existing $gpuArchive"
-} else {
-    Write-PluginArchive 'win-x64-gpu' $gpu $gpuVersion -OutputDirectory $dest
-}
 $win['LICENSE']="$base/LICENSE"
 $files=@{}
 foreach ($key in $win.Keys) { $files[$key]=(Get-FileHash -LiteralPath $win[$key]).Hash }
@@ -142,8 +91,8 @@ $inventory="$base/native/target/package-files.json"
 $win['package-files.json']=$inventory
 Write-PluginArchive 'win-x64' $win $version -OutputDirectory $dest
 if ($WindowsOnly) {
-    @("slidehand-$version-win-x64.zip",$gpuArchive) | ForEach-Object {
-        "$((Get-FileHash -LiteralPath "$dest/$_").Hash)  $_"
-    } | Set-Content -LiteralPath "$dest/slidehand-$version-SHA256SUMS.txt" -Encoding ascii
+    $mainArchive = "slidehand-$version-win-x64.zip"
+    "$((Get-FileHash -LiteralPath "$dest/$mainArchive").Hash)  $mainArchive" |
+        Set-Content -LiteralPath "$dest/slidehand-$version-SHA256SUMS.txt" -Encoding ascii
 }
 if (!$WindowsOnly) { Write-PluginArchive 'macos-source' $mac $macVersion }
