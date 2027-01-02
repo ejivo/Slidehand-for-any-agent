@@ -1,6 +1,6 @@
 {
   "name": "slidehand",
-  "version": "0.5.1",
+  "version": "0.5.0",
   "mcpServers": "./.mcp.json",
   "description": "Observe and operate local Windows desktop apps.",
   "skills": "./skills/",
