@@ -64,6 +64,10 @@ foreach ($file in @('onnxruntime.dll','DirectML.dll','onnxruntime_providers_shar
 foreach ($file in @('LICENSE','Privacy.md','ThirdPartyNotices.txt')) { $gpu["gpu/onnxruntime/$file"]="$GpuSource/onnxruntime/$file" }
 foreach ($file in @('PP-OCRv6_det_small.onnx','PP-OCRv6_rec_small.onnx')) { $gpu["gpu/$file"]="$GpuSource/rapidocr/models/$file" }
 foreach ($file in @('LICENSE','MODEL_LICENSES.md')) { $gpu["gpu/rapidocr/$file"]="$GpuSource/rapidocr-3.10.1.dist-info/licenses/$file" }
+$rec = 'gpu/PP-OCRv6_rec_small.onnx'
+& python "$base/build-gpu-model.py" $gpu[$rec]
+if ($LASTEXITCODE -ne 0) { throw 'GPU graph build failed. Install onnx==1.24.0 as described in docs/windows.md.' }
+$gpu[$rec] = "$base/native/target/gpu-graph/PP-OCRv6_rec_small.onnx"
 $expected = Import-PowerShellDataFile -LiteralPath "$base/gpu-hashes.psd1"
 $gpuVersions = Import-PowerShellDataFile -LiteralPath "$base/gpu-versions.psd1"
 $keys = [string[]]$expected.Keys

@@ -280,10 +280,15 @@ impl Models {
             let tensor = Tensor::from_array(([group.len(), 3, 48, width], buf))?;
             let res = self.rec.run(ort::inputs![tensor])?;
             let (shape, probs) = res[0].try_extract_tensor::<f32>()?;
-            if shape.len() != 3 {
+            if shape.len() != 3 || shape[0] != group.len() as i64 || shape[1] <= 0 || shape[2] <= 0
+            {
                 return err("unsupported_recognizer");
             }
             let classes = shape[2] as usize;
+            let compact = res.keys().next() == Some("slidehand_top1");
+            if compact != (classes == 2) {
+                return err("unsupported_recognizer");
+            }
             for (rect, row) in group
                 .iter()
                 .zip(probs.chunks_exact(shape[1] as usize * classes))
@@ -293,7 +298,19 @@ impl Models {
                 let mut score = 0.;
                 let mut count = 0;
                 for logits in row.chunks_exact(classes) {
-                    let (index, best) = decode(logits);
+                    let (index, best) = if compact {
+                        let [id, score] = [logits[0], logits[1]];
+                        if id.fract() != 0.0
+                            || id < 0.0
+                            || id as usize >= self.chars.len()
+                            || !(0.0..=1.0).contains(&score)
+                        {
+                            return err("invalid_top1");
+                        }
+                        (id as usize, score)
+                    } else {
+                        decode(logits)
+                    };
                     if index != 0 && index != last {
                         if let Some(ch) = self.chars.get(index) {
                             text.push_str(ch);
@@ -410,10 +427,10 @@ fn gpu_bench() {
     assert_eq!(expected, recognize(root, &changed).unwrap());
 }
 #[test]
-#[ignore = "requires DirectML and the extracted addon in target/gpu-bench"]
+#[ignore = "requires DirectML and the extracted 0.5.0 addon in target/gpu-compact"]
 fn gpu_pressure() {
     use image::imageops::{crop_imm, overlay, resize, FilterType};
-    let root = Path::new("target/gpu-bench");
+    let root = Path::new("target/gpu-compact");
     let mut models = load(root).unwrap();
     let tile = image::open("../assets/ocr-check.png").unwrap().to_rgba8();
     let mut reversed = tile.clone();
@@ -495,6 +512,48 @@ fn gpu_pressure() {
         }
         assert_eq!(labels, 24 * 48, "{mode}: unexpected label count");
         assert_eq!(correct, 24 * 48, "{mode}: incorrect text or position");
+    }
+}
+
+#[test]
+#[ignore = "extract GPU 0.4.0 into target/gpu-bench and 0.5.0 into target/gpu-compact"]
+fn gpu_compare_graphs() {
+    let mut models = [
+        load(Path::new("target/gpu-bench")).unwrap(),
+        load(Path::new("target/gpu-compact")).unwrap(),
+    ];
+    let tile = image::open("../assets/ocr-check.png").unwrap().to_rgba8();
+    for (cols, rows) in [(1, 1), (6, 8)] {
+        let tile = image::imageops::resize(&tile, 256, 96, image::imageops::FilterType::Triangle);
+        let mut page = RgbaImage::new(cols * 256, rows * 96);
+        for col in 0..cols {
+            for row in 0..rows {
+                image::imageops::overlay(&mut page, &tile, (col * 256).into(), (row * 96).into());
+            }
+        }
+        let mut times = [Vec::new(), Vec::new()];
+        for round in 0..18 {
+            let mut results = [Vec::new(), Vec::new()];
+            for i in [round % 2, 1 - round % 2] {
+                models[i].previous.clear();
+                let start = std::time::Instant::now();
+                results[i] = models[i].run(&page, top_class).unwrap();
+                if round >= 2 {
+                    times[i].push(start.elapsed());
+                }
+            }
+            assert_eq!(results[0].len(), (cols * rows) as usize);
+            assert_eq!(results[0], results[1]);
+        }
+        for t in &mut times {
+            t.sort();
+        }
+        println!(
+            "{} labels: original {:?}, compact {:?}",
+            cols * rows,
+            (times[0][7] + times[0][8]) / 2,
+            (times[1][7] + times[1][8]) / 2
+        );
     }
 }
 
