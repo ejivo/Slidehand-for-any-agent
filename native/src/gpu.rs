@@ -51,6 +51,23 @@ struct Models {
     det: Session,
     rec: Session,
     chars: Vec<String>,
+    previous: std::collections::HashMap<[u8; 32], Vec<vision::Label>>,
+}
+
+fn batch_key(img: &RgbaImage, group: &[[i32; 4]]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    let stride = img.width() as usize * 4;
+    for &[x, y, r, b] in group {
+        for coord in [x, y, r, b] {
+            hash.update(coord.to_le_bytes());
+        }
+        for row in y..b {
+            let offset = row as usize * stride;
+            hash.update(&img.as_raw()[offset + x as usize * 4..offset + r as usize * 4]);
+        }
+    }
+    hash.finalize().into()
 }
 thread_local! {static MODEL:std::cell::RefCell<Option<Models>>=const{std::cell::RefCell::new(None)};}
 fn load(root: &Path) -> R<Models> {
@@ -86,7 +103,12 @@ fn load(root: &Path) -> R<Models> {
             .map(str::to_owned),
     );
     chars.push(" ".into());
-    Ok(Models { det, rec, chars })
+    Ok(Models {
+        det,
+        rec,
+        chars,
+        previous: Default::default(),
+    })
 }
 fn input(img: &RgbaImage, w: usize, h: usize, pad: usize) -> Vec<f32> {
     let scaled = image::imageops::resize(
@@ -148,8 +170,68 @@ fn boxes(map: &[f32], w: usize, h: usize, img: &RgbaImage) -> Vec<[i32; 4]> {
     }
     result
 }
+#[cfg(test)]
+fn scalar_top_class(logits: &[f32]) -> (usize, f32) {
+    let (mut index, mut best) = (0, logits[0]);
+    for (j, &v) in logits.iter().enumerate() {
+        if v > best {
+            index = j;
+            best = v;
+        }
+    }
+    (index, best)
+}
+
+fn top_class(logits: &[f32]) -> (usize, f32) {
+    let (mut index, mut best) = (0, logits[0]);
+    let (blocks, tail) = logits.as_chunks::<64>();
+    for (block, values) in blocks.iter().enumerate() {
+        // Non-short-circuit comparison lets LLVM test multiple scores at once.
+        if values.iter().fold(false, |hit, &v| hit | (v > best)) {
+            for (j, &v) in values.iter().enumerate() {
+                if v > best {
+                    index = block * 64 + j;
+                    best = v;
+                }
+            }
+        }
+    }
+    for (j, &v) in tail.iter().enumerate() {
+        if v > best {
+            index = blocks.len() * 64 + j;
+            best = v;
+        }
+    }
+    (index, best)
+}
+
+#[test]
+fn top_class_matches_scalar() {
+    let mut seed = 8431u32;
+    for n in [1, 63, 64, 65, 128, 129, 8195] {
+        let mut scores = vec![0.0; n];
+        for i in (0..n).rev().step_by(17) {
+            scores[i] = 1.0;
+            assert_eq!(top_class(&scores), (i, 1.0));
+        }
+        scores[n - 1] = 2.0;
+        assert_eq!(top_class(&scores), (n - 1, 2.0));
+        for _ in 0..64 {
+            for score in &mut scores {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                *score = (seed >> 20) as f32 - 2048.0;
+            }
+            assert_eq!(top_class(&scores), scalar_top_class(&scores));
+        }
+    }
+}
+
 impl Models {
-    fn run(&mut self, img: &RgbaImage) -> R<Vec<vision::Label>> {
+    fn run(
+        &mut self,
+        img: &RgbaImage,
+        decode: impl Fn(&[f32]) -> (usize, f32),
+    ) -> R<Vec<vision::Label>> {
         let scale = if img.width().max(img.height()) > 1600 {
             1600. / img.width().max(img.height()) as f32
         } else {
@@ -166,14 +248,23 @@ impl Models {
         let mut regions = boxes(map, w, h, img);
         regions.retain(|[x, y, r, b]| r > x && b > y);
         let mut results = vec![];
+        let mut previous = std::mem::take(&mut self.previous);
+        let mut current = std::collections::HashMap::new();
         for group in regions.chunks(8) {
+            let key = batch_key(img, group);
+            if let Some(labels) = previous.remove(&key) {
+                results.extend_from_slice(&labels);
+                current.insert(key, labels);
+                continue;
+            }
+            let start = results.len();
             let width = group
                 .iter()
                 .map(|[x, y, r, b]| (r - x) * 48 / (b - y))
                 .max()
                 .unwrap_or(320)
                 .clamp(320, 1024) as usize;
-            let mut buf = vec![];
+            let mut buf = Vec::with_capacity(group.len() * 3 * 48 * width);
             for &[x, y, r, b] in group {
                 let crop = image::imageops::crop_imm(
                     img,
@@ -202,13 +293,7 @@ impl Models {
                 let mut score = 0.;
                 let mut count = 0;
                 for logits in row.chunks_exact(classes) {
-                    let (mut index, mut best) = (0, logits[0]);
-                    for (j, &v) in logits.iter().enumerate() {
-                        if v > best {
-                            index = j;
-                            best = v
-                        }
-                    }
+                    let (index, best) = decode(logits);
                     if index != 0 && index != last {
                         if let Some(ch) = self.chars.get(index) {
                             text.push_str(ch);
@@ -222,7 +307,9 @@ impl Models {
                     results.push((text.trim().into(), *rect))
                 }
             }
+            current.insert(key, results[start..].to_vec());
         }
+        self.previous = current;
         Ok(results)
     }
 }
@@ -232,12 +319,185 @@ pub fn recognize(root: &Path, img: &RgbaImage) -> R<Vec<vision::Label>> {
         if slot.is_none() {
             *slot = Some(load(root)?)
         }
-        slot.as_mut().unwrap().run(img)
+        slot.as_mut().unwrap().run(img, top_class)
     })
 }
 pub fn close() {
     MODEL.with(|m| drop(m.borrow_mut().take()));
 }
+
+#[test]
+fn batch_tracks_only_ordered_recognition_inputs() {
+    let mut img = RgbaImage::new(10, 10);
+    let group = [[1, 1, 4, 4], [5, 5, 9, 9]];
+    let key = batch_key(&img, &group);
+    img.get_pixel_mut(4, 4)[0] = 1;
+    assert_eq!(batch_key(&img, &group), key);
+    assert_ne!(batch_key(&img, &[group[1], group[0]]), key);
+    img.get_pixel_mut(8, 8)[0] = 1;
+    assert_ne!(batch_key(&img, &group), key);
+}
+
+#[test]
+#[ignore = "requires the extracted GPU package in target/gpu-bench and DirectML"]
+fn gpu_bench() {
+    let root = Path::new("target/gpu-bench");
+    let tile = image::open("../assets/ocr-check.png").unwrap().to_rgba8();
+    let mut page = RgbaImage::from_pixel(1280, 800, image::Rgba([255; 4]));
+    for y in (0..800).step_by(tile.height() as usize + 12) {
+        for x in (0..1280).step_by(tile.width() as usize + 24) {
+            image::imageops::overlay(&mut page, &tile, x, y);
+        }
+    }
+    for img in [&tile, &page] {
+        let baseline = recognize(root, img).unwrap();
+        assert!(baseline.iter().any(|(s, _)| s.contains("123")));
+        let mut times = Vec::new();
+        for _ in 0..21 {
+            let start = std::time::Instant::now();
+            let labels = recognize(root, img).unwrap();
+            times.push(start.elapsed());
+            assert_eq!(labels, baseline);
+        }
+        times.sort();
+        println!(
+            "{:?} labels={} median={:?} p95={:?}",
+            img.dimensions(),
+            baseline.len(),
+            times[10],
+            times[19]
+        );
+    }
+    // Change the margin each frame to defeat whole-image reuse.
+    let mut samples = [Vec::new(), Vec::new()];
+    let mut moving = page.clone();
+    for frame in 0..11 {
+        for y in 0..moving.height() {
+            moving.put_pixel(0, y, image::Rgba([frame * 5, 0, 0, 255]));
+        }
+        let mut reference = Vec::new();
+        for (mode, times) in samples.iter_mut().enumerate() {
+            if mode == 0 {
+                MODEL.with(|m| m.borrow_mut().as_mut().unwrap().previous.clear());
+            }
+            moving.put_pixel(0, 0, image::Rgba([frame, mode as u8, 0, 255]));
+            let start = std::time::Instant::now();
+            let output = recognize(root, &moving).unwrap();
+            times.push(start.elapsed());
+            if mode == 0 {
+                reference = output;
+            } else {
+                assert_eq!(reference, output);
+            }
+        }
+    }
+    for times in &mut samples {
+        times.sort();
+    }
+    println!(
+        "moving margin median full={:?} reuse={:?}",
+        samples[0][5], samples[1][5]
+    );
+    let mut changed = page.clone();
+    for y in 0..tile.height() {
+        for x in 0..tile.width() {
+            changed.put_pixel(x, y, image::Rgba([255; 4]));
+        }
+    }
+    let expected = recognize(root, &changed).unwrap();
+    assert_ne!(expected, recognize(root, &page).unwrap());
+    MODEL.with(|m| m.borrow_mut().as_mut().unwrap().previous.clear());
+    assert_eq!(expected, recognize(root, &changed).unwrap());
+}
+#[test]
+#[ignore = "requires DirectML and the extracted addon in target/gpu-bench"]
+fn gpu_pressure() {
+    use image::imageops::{crop_imm, overlay, resize, FilterType};
+    let root = Path::new("target/gpu-bench");
+    let mut models = load(root).unwrap();
+    let tile = image::open("../assets/ocr-check.png").unwrap().to_rgba8();
+    let mut reversed = tile.clone();
+    for (from, to) in [(234, 300), (300, 234)] {
+        overlay(
+            &mut reversed,
+            &crop_imm(&tile, from, 40, 33, 64).to_image(),
+            to,
+            40,
+        );
+    }
+    let tiles = [tile, reversed].map(|im| resize(&im, 256, 96, FilterType::Triangle));
+    for mode in ["margin", "one", "all"] {
+        let mut page = RgbaImage::from_pixel(1536, 768, image::Rgba([255; 4]));
+        let mut timings = [Vec::new(), Vec::new()];
+        let mut correct = 0;
+        let mut labels = 0;
+        for frame in 0..=24 {
+            let mut expected = [false; 48];
+            for (i, reverse) in expected.iter_mut().enumerate() {
+                *reverse = match mode {
+                    "one" => i == 19 && frame % 2 == 1,
+                    "all" => (frame + i) % 2 == 1,
+                    _ => false,
+                };
+                overlay(
+                    &mut page,
+                    &tiles[*reverse as usize],
+                    (i % 6 * 256) as i64,
+                    (i / 6 * 96) as i64,
+                );
+            }
+            for y in 0..768 {
+                page.put_pixel(0, y, image::Rgba([frame as u8 * 9, 0, 0, 255]));
+            }
+            let mut run = |index: usize| {
+                if index == 1 || mode == "all" {
+                    models.previous.clear();
+                }
+                let start = std::time::Instant::now();
+                let result = if index == 1 {
+                    models.run(&page, scalar_top_class)
+                } else {
+                    models.run(&page, top_class)
+                }
+                .unwrap();
+                if frame > 0 {
+                    timings[index].push(start.elapsed());
+                }
+                result
+            };
+            let (cached, full) = if mode == "all" && frame % 2 == 1 {
+                let full = run(1);
+                (run(0), full)
+            } else {
+                (run(0), run(1))
+            };
+            assert_eq!(cached, full, "{mode} frame {frame}");
+            if frame == 0 {
+                continue;
+            }
+            labels += full.len();
+            let mut hits = [false; 48];
+            for (s, [x, y, r, b]) in full {
+                let i = ((x + r) / 512 + (y + b) / 192 * 6) as usize;
+                hits[i] |= s.replace(' ', "") == if expected[i] { "TEST321" } else { "TEST123" };
+            }
+            correct += hits.iter().filter(|&&hit| hit).count();
+        }
+        println!("{mode} labels={labels} exact={correct}/1152");
+        for (name, mut samples) in ["reuse", "full"].into_iter().zip(timings) {
+            samples.sort();
+            println!(
+                "{name} median={:?} p95={:?} worst={:?}",
+                (samples[11] + samples[12]) / 2,
+                samples[22],
+                samples[23]
+            );
+        }
+        assert_eq!(labels, 24 * 48, "{mode}: unexpected label count");
+        assert_eq!(correct, 24 * 48, "{mode}: incorrect text or position");
+    }
+}
+
 pub fn check(root: &Path) -> R<()> {
     let test = image::open(root.join("assets/ocr-check.png"))?.to_rgba8();
     if recognize(root, &test)?

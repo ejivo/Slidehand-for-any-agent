@@ -39,21 +39,21 @@ Slidehand 由 **[@zxiu210](https://github.com/zxiu210)** 主导开发，[@ejivo]
 
 ## 发行包
 
-当前 Windows 版本为 [0.4.9](docs/releases/0.4.9.md)，支持浏览器正文优先读取、固定按钮区域校验和动作预览。默认使用普通权限。原生 GPU 组件沿用 0.4.0。
+当前 Windows 版本为 [0.4.10](docs/releases/0.4.10.md)，支持浏览器正文优先读取、固定按钮区域校验和动作预览。默认使用普通权限。原生 GPU 组件沿用 0.4.0。
 
 跨任务复用管理员授权请查看 [Turbo MCP 接入说明](docs/windows.md#Windows-权限档位)。
 
-下载发行包与校验清单：[Windows 0.4.9](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/v0.4.9) · [macOS 0.4.2](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/v0.4.2)。
+下载发行包与校验清单：[Windows 0.4.10](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/v0.4.10) · [macOS 0.4.2](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/v0.4.2)。
 
-Windows 0.4.9 默认给连续动作留出 1 秒，同一输入框可连续键入。按实体 Esc 会暂停桌面控制并通知 MCP 宿主。重新开始前需要用户明确要求继续。能否同步中断模型推理取决于宿主。
+Windows 0.4.10 默认给连续动作留出 1 秒，同一输入框可连续键入。按实体 Esc 会暂停桌面控制并通知 MCP 宿主。重新开始前需要用户明确要求继续。能否同步中断模型推理取决于宿主。
 
 | 文件 | 适用场景 |
 | --- | --- |
-| `slidehand-0.4.9-win-x64.zip` | Windows x64 主程序，使用系统 OCR，无需安装 Python |
+| `slidehand-0.4.10-win-x64.zip` | Windows x64 主程序，使用系统 OCR，无需安装 Python |
 | `slidehand-0.4.0-win-x64-gpu.zip` | 可选的 DirectML 模型和运行库。已发布的 0.4.1 至 0.4.4 原生 GPU 包内容相同，可直接复用 |
 | `slidehand-0.4.2-macos-source.zip` | macOS 13 及以上版本，在 Mac 上编译，使用系统 Vision |
 
-[Windows 操作手册](docs/windows.md) · [在 Mac 上编译和授权](macos/README.md) · [0.4.9 更新日志](docs/releases/0.4.9.md) · [0.4.4 升级说明](docs/releases/0.4.4.md)
+[Windows 操作手册](docs/windows.md) · [在 Mac 上编译和授权](macos/README.md) · [0.4.10 更新日志](docs/releases/0.4.10.md) · [0.4.4 升级说明](docs/releases/0.4.4.md)
 
 ## Slidehand Lab
 
@@ -61,7 +61,7 @@ Slidehand Lab 是面向各类 Windows 应用窗口的实验性附属包，目标
 
 以 0.2.3 支持的 Edge 为例，Lab 通过 Windows 无障碍接口操作已打开的网页，**无需安装浏览器扩展**。它可以在前台点击按钮或链接，也可以在后台读取未最小化窗口中的网页内容，不打断你在前台的操作。
 
-Lab 0.2.3 需单独下载，解压到 Windows 主包 0.4.9 的 `lab` 子目录。重启宿主后主包在 CLI 和 MCP 操作中优先调用校验通过的 Lab。
+Lab 0.2.3 需单独下载，解压到 Windows 主包 0.4.10 的 `lab` 子目录。重启宿主后主包在 CLI 和 MCP 操作中优先调用校验通过的 Lab。
 
 [了解实验分支](https://github.com/ejivo/Slidehand-for-any-agent/tree/experiment/windows-acceleration) · [下载 Lab 0.2.3](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/lab-v0.2.3) · [中文接入指南](https://github.com/ejivo/Slidehand-for-any-agent/blob/experiment/windows-acceleration/guides/package-web.md)
 
