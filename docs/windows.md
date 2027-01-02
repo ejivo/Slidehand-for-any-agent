@@ -6,14 +6,14 @@
 
 ![Slidehand Windows 蓝色覆盖层与窗口坐标观察预览](assets/windows-overlay-preview.jpg)
 
-解压 `slidehand-0.4.8-win-x64.zip` 后，先用 PowerShell 在插件根目录运行下面两条命令。它们不启动桌面控制，也无需安装 GPU 包。
+解压 `slidehand-0.4.9-win-x64.zip` 后，先用 PowerShell 在插件根目录运行下面两条命令。它们不启动桌面控制，也无需安装 GPU 包。
 
 ```powershell
 .\cu.exe doctor
 .\cu.exe analyze --file .\assets\ocr-check.png
 ```
 
-检查版本是否为 0.4.8，再看 `vision.text` 中是否出现 `TEST 123`。若文字为空，检查 Windows 的英语 OCR 语言组件。测试图只验证文字识别，无法证明桌面输入权限或独显加速可用。
+检查版本是否为 0.4.9，再看 `vision.text` 中是否出现 `TEST 123`。若文字为空，检查 Windows 的英语 OCR 语言组件。测试图只验证文字识别，无法证明桌面输入权限或独显加速可用。
 
 从 Agent Computer Use 升级时，先结束旧会话并停用旧插件。在新的目录导入 Slidehand。手动注册 MCP 时可以保留原服务别名并更新程序路径。若任务使用独立宿主，切换目录后重新执行 `.\cu.ps1 host provision`。
 
@@ -49,7 +49,7 @@
 
 单条命令可用 `./cu.ps1 turbo session start`，每次单独授权。直接在管理员终端中运行 cu.exe 可获取完整 JSON。
 
-## 0.4.8 的 MCP 接入
+## 0.4.9 的 MCP 接入
 
 用户按下实体 Esc 后，Slidehand 中止桌面操作，阻止自动重启，并通过 MCP 的 `notifications/message` 通知宿主。请将 `params.logger=slidehand` 且 `params.data.code=user_cancelled` 的事件接到宿主的停止当前任务接口，取消剩余工具调用并回到待命。宿主只记录日志时无法强制中断模型推理，后续桌面调用会返回不可重试的 `user_cancelled`。CLI 通过命令结果传递取消状态。
 
@@ -86,7 +86,7 @@ expect-text 和 click-label 在等待时监听目标进程的可访问性事件�
 
 ## 可选独显组件
 
-原生 GPU 组件独立编号。主包 0.4.8 使用 `slidehand-0.4.0-win-x64-gpu.zip`。此前标为 0.4.1 至 0.4.4 的原生 GPU 包内容完全相同，已安装时无需重新下载。后续按主包 `package-files.json` 的 `gpu_version` 选包。没有匹配包时继续使用 Windows OCR。
+原生 GPU 组件独立编号。主包 0.4.9 使用 `slidehand-0.4.0-win-x64-gpu.zip`。此前标为 0.4.1 至 0.4.4 的原生 GPU 包内容完全相同，已安装时无需重新下载。后续按主包 `package-files.json` 的 `gpu_version` 选包。没有匹配包时继续使用 Windows OCR。
 
 | 主包后缀 | 附属包后缀 | 使用方式 |
 |---|---|---|
@@ -257,7 +257,7 @@ Copy-Item overlay-src/target/release/cu-overlay.exe bin/cu-overlay.exe
 
 查看 `doctor` 的 `lab.ready`。卸载用 `.\update.ps1 -Main 'C:\Slidehand' -RemoveLab`。主包核验最低版本、接口和已知二进制哈希。只有包含实验命令的 batch 使用兼容执行器，支持 expect-button、invoke-button、button-delta、带 expect-ready 的 key 和同批快照。跨批次不保留旧执行器的进程内缓存，普通动作请单独提交。实验批次内的快照不更新主包摘要。
 
-#### 0.4.8 的浏览器控件接口
+#### 0.4.9 的浏览器控件接口
 
 主包负责会话、请求调度和输入，Lab 在同一进程内查找浏览器控件并核验结果。常规主包命令不依赖这个组件。使用主包 0.4.4 时请按 Lab 随包说明运行兼容入口，勿替换主包脚本。
 
