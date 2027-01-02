@@ -1,0 +1,7 @@
+{
+  "model": "models/your-model.gguf",
+  "device": "auto",
+  "reasoning": "low",
+  "max_reasoning_tokens": 64,
+  "max_output_tokens": 64
+}

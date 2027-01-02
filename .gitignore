@@ -1,0 +1,12 @@
+/target/
+/bin/
+/obj/
+/runtime/
+/dist/
+/models/
+/config.json
+*.gguf
+*.safetensors
+*.onnx
+*.sock
+*.log

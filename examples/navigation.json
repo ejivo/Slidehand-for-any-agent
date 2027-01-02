@@ -1,0 +1,12 @@
+{
+  "goal": "本地模拟页面。打开演示记录，确认它，然后回列表。",
+  "summary": "Open order，Confirm，Return to list，按顺序完成。这只是本地静态 HTML 测试。",
+  "allowed": [
+    {"text":"Open order","expect":"Confirm","expect_title":"Slidehand Lab Web Fixture - Order"},
+    {"text":"Return to list","expect":"Open order","expect_title":"Slidehand Lab Web Fixture - List","after":"Confirm"},
+    {"text":"Confirm","expect":"Confirmed","after":"Open order"}
+  ],
+  "done_when":"Open order",
+  "max_steps":3,
+  "timeout_ms":60000
+}

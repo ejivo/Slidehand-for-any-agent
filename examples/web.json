@@ -1,0 +1,11 @@
+{
+  "goal": "在本地演示页先运行测试，再检查链接。",
+  "summary": "两个动作按顺序执行。Run test 完成后显示 Complete，然后点击 Check link，显示 Visited 时完成。",
+  "allowed": [
+    {"text":"Check link","expect":"Visited","after":"Run test"},
+    {"text":"Run test","expect":"Complete"}
+  ],
+  "done_when":"Visited",
+  "max_steps":2,
+  "timeout_ms":60000
+}

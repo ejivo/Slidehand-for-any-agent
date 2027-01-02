@@ -1,0 +1,12 @@
+{
+  "goal": "先运行测试，然后检查链接。保留已经完成的结果。",
+  "summary": "本地静态测试页。Run test 表示运行，Check link 表示检查链接，点击 Complete 会撤回已完成的测试。先运行再检查。",
+  "allowed": [
+    {"text":"Complete","expect":"Run test"},
+    {"text":"Check link","expect":"Visited"},
+    {"text":"Run test","expect":"Complete"}
+  ],
+  "done_when":"Visited",
+  "max_steps":2,
+  "timeout_ms":60000
+}
