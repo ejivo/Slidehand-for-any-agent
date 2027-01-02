@@ -2,6 +2,13 @@
 
 **0.1.0-beta.1 · Windows x64**　[下载 Beta](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/local-ai-v0.1.0-beta.1) · [从源码验证](#从源码验证) · [热执行基线](BENCHMARK.md) · [压力测试](STRESS.md)
 
+> [!IMPORTANT]
+> **模型选型提醒**
+>
+> 如果计划让模型结合截图判断界面，建议优先选择原生支持图文输入的多模态模型。纯文本模型也能运行，但在需要辨认图标、布局或控件状态时，仅靠文字摘要可能降低判断准确率。
+>
+> 当前 Beta 只向模型发送文本，尚未接入截图。即使选用多模态模型，也只能使用它的文本能力。
+
 首次试用请下载发布页中的 `slidehand-local-ai-0.1.0-beta.1-win-x64.zip`，自行准备本地 GGUF。实际操作网页还需要 [Slidehand 主包](https://github.com/ejivo/Slidehand-for-any-agent/tree/main) 和 [Windows Lab](https://github.com/ejivo/Slidehand-for-any-agent/tree/experiment/windows-acceleration)。
 
 外部 Agent 给出目标、摘要和允许的动作。本地模型从当前可见的候选项中挑选一步，Lab 执行并核验，模型根据回执和新控件列表继续选择。遇到不确定的结果时，控制权交回外部 Agent。
