@@ -1,5 +1,7 @@
 # Slidehand 本地模型加速实验
 
+**主智能体给出目标后，Windows 上的本地小模型可以根据网页变化决定下一步，减少逐次等待远端回复的时间。**
+
 **0.1.0-beta.2 · Windows x64**　[下载 Beta](https://github.com/ejivo/Slidehand-for-any-agent/releases/tag/local-ai-v0.1.0-beta.2) · [从源码验证](#从源码验证) · [热执行基线](BENCHMARK.md) · [压力测试](STRESS.md)
 
 > [!IMPORTANT]
